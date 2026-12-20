@@ -1,0 +1,10 @@
+PS4 AirCast — Third-Party Licenses & Acknowledgments (GPL-3.0-or-later)
+
+This project builds on and acknowledges the following open-source PlayStation homebrew projects:
+- seregonwar/PBS-Payload (GPL-3.0-or-later): PS4/PS5 libSceAvcap hardware capture backend, runtime kernel layout discovery, and H264Mux ISO BMFF browser muxer.
+- thedavidweng/orbiscast (GPL-3.0-or-later): PS4 launcher/daemon deployment pattern, RTMP bridge, and GoldHEN audio tap detour engineering.
+- mstorsjo/vo-aacenc (Apache-2.0): On-console AAC-LC audio encoder.
+- OpenOrbis/OpenOrbis-PS4-Toolchain (GPL-3.0) & LibOrbisPkg: PS4 homebrew SDK, fake-SELF signing, and PKG builder.
+- ps4-payload-dev/sdk & ps4-payload-dev/elfldr (GPL-3.0-or-later, John Törnblom): PS4 payload cross-compilation SDK and flat-binary ELF bootstrap stub.
+- GoldHEN/GoldHEN_Plugins_SDK: GoldHEN PRX hooking SDK.
+- DejaVu Fonts (Bitstream Vera / Arev permissive license) & stb_truetype (MIT / Public Domain).

@@ -1,0 +1,931 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PS4 AirCast">
+<meta name="theme-color" content="#070b16">
+<title>PS4 AirCast · بث البلايستيشن المباشر</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230070d1'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%2388e5ff' stroke-width='3' opacity='.55'/%3E%3Ccircle cx='32' cy='32' r='12' fill='none' stroke='%23e0f7ff' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='32' r='5.5' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#060a14;--bg2:#0c1428;--card:rgba(15,24,46,.82);--card2:rgba(21,33,62,.9);
+  --line:rgba(116,176,255,.16);--line-hi:rgba(56,198,255,.55);
+  --fg:#f2f7ff;--muted:#90a6c8;--accent:#0088ff;--cyan:#38c6ff;
+  --ok:#34e89e;--ok-bg:rgba(18,74,56,.75);--warn:#ffc43d;--danger:#ff4d63;--r:18px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;min-height:100%;background:radial-gradient(ellipse at 20% 0%,#0f2247 0%,var(--bg) 58%);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Arabic","Segoe UI",Roboto,Tahoma,sans-serif;-webkit-font-smoothing:antialiased}
+body{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;background:rgba(7,11,22,.84);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#0070d1,#00c6ff);display:grid;place-items:center;flex-shrink:0;box-shadow:0 4px 16px rgba(0,136,255,.35)}
+.brand h1{margin:0;font-size:17px;font-weight:700;letter-spacing:.01em;white-space:nowrap}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:600;background:rgba(20,31,56,.9);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0}
+body[data-state="live"] #live-pill{background:var(--ok-bg);border-color:rgba(52,232,158,.45);color:#caffea}
+body[data-state="live"] #live-pill .dot{background:var(--ok);box-shadow:0 0 0 4px rgba(52,232,158,.2)}
+body[data-state="error"] #live-pill{background:rgba(92,24,36,.75);border-color:rgba(255,77,99,.45);color:#ffd0d6}
+body[data-state="error"] #live-pill .dot{background:var(--danger)}
+.lang-btn{background:rgba(24,38,68,.9);color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font:600 12px inherit;cursor:pointer}
+
+main{max-width:1200px;margin:0 auto;padding:14px 14px 20px}
+.stage-wrap{position:relative;border-radius:20px;overflow:hidden;background:#000;border:1px solid var(--line);box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden}
+video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+video.fit-cover{object-fit:cover}
+video.fit-stretch{object-fit:fill}
+
+.hud-top{position:absolute;top:10px;inset-inline:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;pointer-events:none;z-index:4;transition:opacity .25s}
+.hud-chip{background:rgba(6,10,20,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.14);color:#e8f2ff;padding:4px 10px;border-radius:999px;font-size:11.5px;font-variant-numeric:tabular-nums;direction:ltr}
+.hud-hidden .hud-top{opacity:0}
+
+.tap-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(5,9,18,.58);backdrop-filter:blur(4px);z-index:6;cursor:pointer;text-align:center;padding:16px}
+.tap-overlay[hidden]{display:none}
+.play-fab{width:70px;height:70px;border-radius:50%;background:linear-gradient(135deg,#0070d1,#00c6ff);display:grid;place-items:center;box-shadow:0 10px 30px rgba(0,136,255,.55);border:2px solid rgba(255,255,255,.4)}
+.tap-overlay span{font-weight:700;font-size:16px;text-shadow:0 2px 8px rgba(0,0,0,.8)}
+
+.controls-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px;background:var(--card);border-top:1px solid var(--line)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:9px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--fg);font:600 13.5px inherit;cursor:pointer;text-decoration:none;transition:transform .08s,background .15s,border-color .15s;white-space:nowrap}
+.btn:hover{border-color:var(--line-hi);background:rgba(28,46,84,.95)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.48;cursor:default}
+.btn-primary{background:linear-gradient(135deg,#0070d1,#009eff);border-color:rgba(120,215,255,.5);color:#fff}
+.btn-primary:hover{background:linear-gradient(135deg,#0080eb,#1cb4ff)}
+.btn-audio-on{background:linear-gradient(135deg,#0e7a57,#1ec98b);border-color:rgba(120,255,210,.5);color:#041e15}
+.btn-rec{background:rgba(165,28,44,.85);border-color:rgba(255,110,126,.55);color:#fff}
+.btn-rec.active{background:#d92638;animation:recpulse 1.2s infinite}
+@keyframes recpulse{50%{box-shadow:0 0 0 6px rgba(217,38,56,.25)}}
+.btn-vlc{background:linear-gradient(135deg,#d96b00,#ff8c00);border-color:rgba(255,205,120,.55);color:#fff}
+
+.mode-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.mode-tab{padding:11px 10px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer;text-align:center;transition:.15s}
+.mode-tab strong{display:block;font-size:13.5px;color:var(--fg);margin-bottom:2px}
+.mode-tab small{display:block;font-size:11.5px;opacity:.85}
+.mode-tab.active{background:linear-gradient(135deg,rgba(0,112,209,.35),rgba(0,198,255,.18));border-color:var(--cyan);box-shadow:0 0 0 1px rgba(56,198,255,.3)}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:15px}
+.card h2{margin:0 0 10px;font-size:14.5px;font-weight:700;color:var(--cyan);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.chip-row{display:flex;flex-wrap:wrap;gap:8px}
+.qbtn{flex:1;min-width:74px;padding:9px 8px;border-radius:11px;border:1px solid var(--line);background:rgba(12,20,40,.9);color:var(--muted);font:600 13px inherit;cursor:pointer;text-align:center}
+.qbtn.active{background:rgba(0,136,255,.28);border-color:var(--cyan);color:#fff}
+.slider-row{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:13px;color:var(--muted)}
+.slider-row input[type=range]{flex:1;accent-color:var(--cyan)}
+.slider-val{min-width:56px;text-align:center;color:var(--fg);font-variant-numeric:tabular-nums;direction:ltr}
+
+.url-box{display:flex;align-items:center;gap:8px;background:rgba(6,10,20,.85);border:1px solid var(--line);border-radius:11px;padding:8px 10px;margin-top:8px;direction:ltr}
+.url-box code{flex:1;font-size:12.5px;color:#9ee2ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.url-box button{padding:5px 10px;font-size:12px;border-radius:8px}
+
+.rec-list{display:flex;flex-direction:column;gap:8px;margin-top:10px;max-height:240px;overflow:auto}
+.rec-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:12px;background:rgba(8,14,28,.8);border:1px solid var(--line);font-size:12.5px}
+.rec-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr}
+.rec-actions{display:flex;gap:6px;flex-shrink:0}
+.rec-actions a,.rec-actions button{padding:5px 10px;font-size:12px;border-radius:8px}
+
+.note{font-size:12.5px;color:var(--muted);margin:8px 0 0;line-height:1.55}
+.toast{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:rgba(10,48,88,.95);border:1px solid var(--cyan);color:#fff;padding:10px 18px;border-radius:999px;font-weight:600;font-size:13.5px;z-index:50;box-shadow:0 12px 32px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+
+input.text-in{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(6,10,20,.9);color:var(--fg);font:14px inherit;direction:ltr;margin-top:6px}
+
+@media (max-width:640px){
+  header{padding:calc(8px + env(safe-area-inset-top)) 12px 8px}
+  .brand h1{font-size:15.5px}
+  main{padding:10px 10px 18px}
+  .mode-tabs{gap:6px}
+  .mode-tab{padding:9px 6px}
+  .mode-tab strong{font-size:12.5px}
+  .mode-tab small{font-size:10.5px}
+  .btn{padding:8px 11px;font-size:12.5px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round">
+        <circle cx="12" cy="12" r="2.6" fill="#fff"/>
+        <path d="M7.5 16.5a6.5 6.5 0 0 1 0-9M16.5 7.5a6.5 6.5 0 0 1 0 9"/>
+        <path d="M4.2 19.8a11 11 0 0 1 0-15.6M19.8 4.2a11 11 0 0 1 0 15.6" opacity=".65"/>
+      </svg>
+    </div>
+    <h1>PS4 AirCast</h1>
+  </div>
+  <span class="spacer"></span>
+  <span class="pill" id="live-pill"><span class="dot"></span><span id="live-txt">جاري الاتصال...</span></span>
+  <button class="lang-btn" id="lang-btn">EN</button>
+</header>
+
+<main>
+  <section class="stage-wrap" id="stage-wrap">
+    <div class="stage" id="stage">
+      <video id="video" muted playsinline webkit-playsinline autoplay></video>
+      <div class="hud-top">
+        <span class="hud-chip" id="hud-video">1080p · 60 FPS</span>
+        <span class="hud-chip" id="hud-lat">Buffer -- ms</span>
+      </div>
+      <div class="tap-overlay" id="tap-overlay" hidden>
+        <div class="play-fab">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>
+        </div>
+        <span id="tap-msg">اضغط لتشغيل البث المباشر</span>
+      </div>
+    </div>
+
+    <div class="controls-bar">
+      <button class="btn btn-primary" id="btn-audio">🔊 تشغيل الصوت</button>
+      <button class="btn" id="btn-fs">⛶ ملء الشاشة</button>
+      <button class="btn" id="btn-fit">↔ الملاءمة</button>
+      <button class="btn" id="btn-snap">📸 لقطة</button>
+      <button class="btn btn-rec" id="btn-rec">⏺ تسجيل</button>
+      <button class="btn" id="btn-kf">⟳ تحديث الصورة</button>
+      <button class="btn" id="btn-hud">HUD</button>
+    </div>
+  </section>
+
+  <!-- 3 Broadcast Playback Modes -->
+  <div class="mode-tabs" role="tablist">
+    <button class="mode-tab active" data-mode="mse" id="tab-mse">
+      <strong data-i18n="m_mse_t">⚡ السرعة الفائقة</strong>
+      <small data-i18n="m_mse_s">سفاري آيفون · أقل تأخير</small>
+    </button>
+    <button class="mode-tab" data-mode="hls" id="tab-hls">
+      <strong data-i18n="m_hls_t">📺 وضع آيفون الأصلي</strong>
+      <small data-i18n="m_hls_s">HLS · AirPlay و PiP</small>
+    </button>
+    <button class="mode-tab" data-mode="vlc" id="tab-vlc">
+      <strong data-i18n="m_vlc_t">🟠 تطبيق VLC / خارجي</strong>
+      <small data-i18n="m_vlc_s">MPEG-TS · Infuse · OBS</small>
+    </button>
+  </div>
+
+  <!-- External Player / VLC Panel (highlighted when VLC tab active, always accessible) -->
+  <section class="card" id="vlc-card" style="margin-top:14px" hidden>
+    <h2>
+      <span data-i18n="vlc_h">فتح البث في تطبيقات الآيفون الشهيرة (VLC / Infuse / nPlayer)</span>
+    </h2>
+    <div class="chip-row">
+      <a class="btn btn-vlc" id="open-vlc-link" href="#">🟠 فتح مباشر في تطبيق VLC للآيفون</a>
+      <a class="btn" href="/vlc.m3u" download="PS4-AirCast.m3u" data-i18n="dl_m3u">⬇ تحميل ملف VLC (.m3u)</a>
+    </div>
+    <div class="url-box">
+      <code id="ts-url">http://.../stream.ts</code>
+      <button class="btn" onclick="copyUrl('ts-url')" data-i18n="copy">نسخ</button>
+    </div>
+    <div class="url-box">
+      <code id="hls-url">http://.../live.m3u8</code>
+      <button class="btn" onclick="copyUrl('hls-url')" data-i18n="copy">نسخ</button>
+    </div>
+    <p class="note" data-i18n="vlc_note">
+      يدعم هذا الرابط البث المتواصل بالصوت والصورة (60fps H.264 + 48kHz AAC). يمكنك فتحه في تطبيق VLC المجاني على الآيفون (الشبكة ← فتح بث شبكي) أو OBS Studio على الكمبيوتر.
+    </p>
+  </section>
+
+  <div class="grid">
+    <!-- Quality & Audio Controls -->
+    <section class="card">
+      <h2>
+        <span data-i18n="q_h">جودة البث والصوت</span>
+        <span class="pill" id="audio-badge" style="font-size:11.5px;padding:3px 9px">--</span>
+      </h2>
+      <div class="chip-row" id="quality-row">
+        <button class="qbtn" data-q="720">720p</button>
+        <button class="qbtn active" data-q="1080">1080p</button>
+        <button class="qbtn" data-q="1440">2K</button>
+        <button class="qbtn" data-q="2160">4K</button>
+      </div>
+      <div class="note" style="margin:6px 2px 10px" data-i18n="q_note">المشفّر الداخلي للبلايستيشن 4 أقصى دقة له 1080p60، لذلك 2K و4K تعني أعلى بت ريت ممكن على نفس الدقة.</div>
+      <div class="chip-row" id="bitrate-row">
+        <button class="qbtn" data-kbps="15000">15M فائقة</button>
+        <button class="qbtn" data-kbps="12000">12M عالية</button>
+        <button class="qbtn active" data-kbps="10000">10M قياسي</button>
+        <button class="qbtn" data-kbps="8000">8M متوازنة</button>
+        <button class="qbtn" data-kbps="5000">5M سريعة</button>
+      </div>
+      <div class="slider-row">
+        <span data-i18n="vol">مستوى الصوت</span>
+        <input id="vol-slider" type="range" min="0" max="400" step="10" value="140">
+        <span class="slider-val" id="vol-val">140%</span>
+      </div>
+      <div class="slider-row">
+        <span data-i18n="delay">مزامنة الصوت</span>
+        <input id="delay-slider" type="range" min="0" max="400" step="10" value="100">
+        <span class="slider-val" id="delay-val">100 ms</span>
+      </div>
+      <p class="note" data-i18n="audio_note">
+        صوت الألعاب يعمل تلقائياً داخل الألعاب عند تفعيل Plugins Loader من إعدادات GoldHEN في البلايستيشن.
+      </p>
+    </section>
+
+    <!-- Recordings on PS4 -->
+    <section class="card">
+      <h2>
+        <span data-i18n="rec_h">تسجيلات البلايستيشن</span>
+        <span class="pill" id="rec-badge" style="font-size:11.5px;padding:3px 9px">متوقف</span>
+      </h2>
+      <div class="chip-row">
+        <button class="btn btn-rec" id="btn-rec2">⏺ بدء / إيقاف التسجيل</button>
+        <button class="btn" id="btn-refresh-rec" data-i18n="refresh">تحديث القائمة</button>
+      </div>
+      <div class="rec-list" id="rec-list">
+        <p class="note" data-i18n="no_rec">لا توجد تسجيلات بعد.</p>
+      </div>
+    </section>
+
+    <!-- Optional External RTMP -->
+    <section class="card">
+      <h2>
+        <span data-i18n="rtmp_h">بث إضافي (YouTube / Twitch / RTMP)</span>
+        <span class="pill" id="rtmp-badge" style="font-size:11.5px;padding:3px 9px">--</span>
+      </h2>
+      <input class="text-in" id="rtmp-input" type="text" placeholder="rtmp://a.rtmp.youtube.com/live2/YOUR_KEY" autocomplete="off" spellcheck="false">
+      <div class="chip-row" style="margin-top:10px">
+        <button class="btn" id="btn-rtmp-save" data-i18n="save">حفظ الرابط</button>
+        <button class="btn btn-primary" id="btn-rtmp-toggle" data-i18n="rtmp_go">بدء البث الخارجي</button>
+      </div>
+      <p class="note" id="rtmp-note" data-i18n="rtmp_note">
+        اختياري: يمكنك بث شاشة البلايستيشن مباشرة إلى قناتك على يوتيوب أو تويتش بنفس الوقت.
+      </p>
+    </section>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/*PBS_MUX*/
+</script>
+<script>
+const I18N = {
+  ar: {
+    dir:'rtl', langBtn:'EN', connecting:'جاري الاتصال...', live:'مباشر الآن', err:'انقطع الاتصال',
+    standby:'متوقف (Remote Play)', tapPlay:'اضغط لتشغيل البث المباشر',
+    audioOff:'🔊 تشغيل الصوت', audioOn:'🔇 كتم الصوت', fs:'⛶ ملء الشاشة', fit:'↔ الملاءمة',
+    snap:'📸 لقطة', recStart:'⏺ تسجيل', recStop:'⏹ إيقاف التسجيل', kf:'⟳ تحديث الصورة',
+    m_mse_t:'⚡ السرعة الفائقة', m_mse_s:'سفاري آيفون · أقل تأخير',
+    m_hls_t:'📺 وضع آيفون الأصلي', m_hls_s:'HLS · AirPlay و PiP',
+    m_vlc_t:'🟠 تطبيق VLC / خارجي', m_vlc_s:'MPEG-TS · Infuse · OBS',
+    vlc_h:'فتح البث في تطبيقات الآيفون الشهيرة (VLC / Infuse / nPlayer)',
+    dl_m3u:'⬇ تحميل ملف VLC (.m3u)', copy:'نسخ',
+    vlc_note:'يدعم هذا الرابط البث المتواصل بالصوت والصورة (60fps H.264 + 48kHz AAC). يمكنك فتحه في تطبيق VLC المجاني على الآيفون (الشبكة ← فتح بث شبكي) أو OBS Studio على الكمبيوتر.',
+    q_note:'المشفّر الداخلي للبلايستيشن 4 أقصى دقة له 1080p60، لذلك 2K و4K تعني أعلى بت ريت ممكن على نفس الدقة.', q_h:'جودة البث والصوت', vol:'مستوى الصوت', delay:'مزامنة الصوت',
+    audio_note:'الصوت الشامل مفعّل تلقائياً: يعمل في قوائم البلايستيشن والألعاب ويوتيوب وتطبيقات المشاهدة (تأكد من تفعيل Plugins Loader في إعدادات GoldHEN وإعادة تشغيل البلايستيشن مرة واحدة بعد التحديث).',
+    rec_h:'تسجيلات البلايستيشن', refresh:'تحديث القائمة', no_rec:'لا توجد تسجيلات بعد.',
+    rtmp_h:'بث إضافي (YouTube / Twitch / RTMP)', save:'حفظ الرابط', rtmp_go:'بدء البث الخارجي', rtmp_stop:'إيقاف البث الخارجي',
+    rtmp_note:'اختياري: يمكنك بث شاشة البلايستيشن مباشرة إلى قناتك على يوتيوب أو تويتش بنفس الوقت.',
+    copied:'تم نسخ الرابط!', snapOk:'تم حفظ لقطة الشاشة', kfOk:'تم تحديث الصورة فوراً',
+    audioLive:'الصوت شغال', audioWait:'الصوت جاهز', dl:'تحميل', del:'حذف'
+  },
+  en: {
+    dir:'ltr', langBtn:'عربي', connecting:'Connecting...', live:'LIVE', err:'Reconnecting...',
+    standby:'Standby (Remote Play)', tapPlay:'Tap to start live stream',
+    audioOff:'🔊 Unmute Audio', audioOn:'🔇 Mute Audio', fs:'⛶ Fullscreen', fit:'↔ Fit Mode',
+    snap:'📸 Snapshot', recStart:'⏺ Record', recStop:'⏹ Stop Rec', kf:'⟳ Sync Frame',
+    m_mse_t:'⚡ Ultra-Low Latency', m_mse_s:'iPhone Safari · Fastest',
+    m_hls_t:'📺 Native iPhone HLS', m_hls_s:'AirPlay · PiP · All iOS',
+    m_vlc_t:'🟠 VLC / External App', m_vlc_s:'MPEG-TS · Infuse · OBS',
+    vlc_h:'Open in Popular iPhone Streaming Apps (VLC / Infuse / nPlayer)',
+    dl_m3u:'⬇ Download VLC Playlist (.m3u)', copy:'Copy',
+    vlc_note:'Continuous 60fps H.264 + 48kHz AAC MPEG-TS stream. Open directly in VLC for iPhone (Network -> Open Network Stream) or OBS Studio.',
+    q_note:'The PS4 hardware encoder tops out at 1080p60, so 2K and 4K mean the highest possible bitrate on the same resolution.', q_h:'Stream Quality & Audio', vol:'Volume Boost', delay:'Audio Sync Delay',
+    audio_note:'Universal audio is automatic: works in PS4 menus, games, YouTube, and media apps (enable Plugins Loader in GoldHEN settings and reboot once after updating).',
+    rec_h:'Console Recordings', refresh:'Refresh List', no_rec:'No recordings yet.',
+    rtmp_h:'Bonus RTMP (YouTube / Twitch)', save:'Save URL', rtmp_go:'Go Live RTMP', rtmp_stop:'Stop RTMP',
+    rtmp_note:'Optional: Restream your PS4 directly to YouTube, Twitch, Kick, or any custom RTMP server.',
+    copied:'URL copied!', snapOk:'Screenshot saved!', kfOk:'Keyframe refreshed!',
+    audioLive:'Audio Live', audioWait:'Audio Ready', dl:'Download', del:'Delete'
+  }
+};
+
+let lang = localStorage.getItem('ac_lang') || 'ar';
+const T = k => (I18N[lang] && I18N[lang][k]) || k;
+
+const video = document.getElementById('video');
+const tapOverlay = document.getElementById('tap-overlay');
+const liveTxt = document.getElementById('live-txt');
+const hudVideo = document.getElementById('hud-video');
+const hudLat = document.getElementById('hud-lat');
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(msg){
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
+}
+
+function applyLang(){
+  const d = I18N[lang];
+  document.documentElement.dir = d.dir;
+  document.documentElement.lang = lang;
+  document.getElementById('lang-btn').textContent = d.langBtn;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = T(el.dataset.i18n); });
+  document.getElementById('btn-fs').textContent = T('fs');
+  document.getElementById('btn-fit').textContent = T('fit');
+  document.getElementById('btn-snap').textContent = T('snap');
+  document.getElementById('btn-kf').textContent = T('kf');
+  document.getElementById('tap-msg').textContent = T('tapPlay');
+  refreshAudioBtn();
+}
+document.getElementById('lang-btn').onclick = () => {
+  lang = (lang === 'ar') ? 'en' : 'ar';
+  localStorage.setItem('ac_lang', lang);
+  applyLang();
+};
+
+/* Populate external stream URLs (VLC deep link + copyable URLs) */
+const originBase = location.origin;
+const tsFullUrl = originBase + '/stream.ts';
+const hlsFullUrl = originBase + '/live.m3u8';
+document.getElementById('ts-url').textContent = tsFullUrl;
+document.getElementById('hls-url').textContent = hlsFullUrl;
+document.getElementById('open-vlc-link').href =
+  'vlc-x-callback://x-callback-url/stream?url=' + encodeURIComponent(tsFullUrl);
+
+window.copyUrl = (id) => {
+  const txt = document.getElementById(id).textContent;
+  if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(()=>{});
+  else { const ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  showToast(T('copied'));
+};
+
+/* Wake Lock so iPhone screen stays awake while watching gameplay */
+let wakeLock = null;
+async function reqWakeLock(){
+  try { if ('wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) reqWakeLock(); });
+
+/* Aspect Fit Mode & Fullscreen & HUD toggle */
+const fitModes = ['', 'fit-cover', 'fit-stretch'];
+let fitIdx = 0;
+document.getElementById('btn-fit').onclick = () => {
+  fitIdx = (fitIdx + 1) % fitModes.length;
+  video.className = fitModes[fitIdx];
+};
+document.getElementById('btn-hud').onclick = () => {
+  document.getElementById('stage-wrap').classList.toggle('hud-hidden');
+};
+document.getElementById('btn-fs').onclick = () => {
+  const st = document.getElementById('stage');
+  if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+  else if (st.requestFullscreen) st.requestFullscreen().catch(()=>{});
+  else if (video.requestFullscreen) video.requestFullscreen().catch(()=>{});
+};
+
+/* Instant PNG Snapshot */
+document.getElementById('btn-snap').onclick = () => {
+  if (!video.videoWidth) return;
+  const c = document.createElement('canvas');
+  c.width = video.videoWidth; c.height = video.videoHeight;
+  c.getContext('2d').drawImage(video, 0, 0);
+  c.toBlob(blob => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'PS4-AirCast-' + Date.now() + '.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    showToast(T('snapOk'));
+  }, 'image/png');
+};
+
+/* Keyframe sync */
+document.getElementById('btn-kf').onclick = async () => {
+  try { await fetch('/video/keyframe', {method:'POST'}); showToast(T('kfOk')); } catch {}
+};
+
+/* === MODE MANAGEMENT (Ultra-Low Latency MSE vs Native Apple HLS vs VLC) === */
+const hasMSE = Boolean(window.MediaSource || window.ManagedMediaSource);
+const canNativeHLS = Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
+let currentMode = hasMSE ? 'mse' : (canNativeHLS ? 'hls' : 'vlc');
+let mseSession = null;
+
+function setModeUI(mode){
+  document.querySelectorAll('.mode-tab').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  document.getElementById('vlc-card').hidden = (mode !== 'vlc');
+}
+
+function stopPlayback(){
+  if (mseSession) { mseSession.abort(); mseSession = null; }
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  video.controls = false;
+}
+
+function startMode(mode){
+  currentMode = mode;
+  setModeUI(mode);
+  stopPlayback();
+  if (mode === 'vlc') {
+    stopWebAudio();
+    document.body.dataset.state = 'live';
+    liveTxt.textContent = 'VLC / MPEG-TS';
+    tapOverlay.hidden = true;
+    return;
+  }
+  if (mode === 'hls') {
+    stopWebAudio();
+    video.disableRemotePlayback = false; /* Allow Apple AirPlay in HLS mode! */
+    video.controls = true;
+    video.muted = true; /* Muted start guarantees iOS Safari autoplay succeeds immediately */
+    video.src = '/live.m3u8?t=' + Date.now();
+    document.body.dataset.state = 'live';
+    liveTxt.textContent = T('live') + ' · HLS';
+    hudLat.textContent = 'Apple HLS · AirPlay';
+    refreshAudioBtn();
+    video.play().then(() => { tapOverlay.hidden = true; }).catch(() => { tapOverlay.hidden = false; });
+    return;
+  }
+  /* MSE / ManagedMediaSource Ultra-Low Latency mode */
+  runMseLoop();
+}
+
+document.querySelectorAll('.mode-tab').forEach(btn => {
+  btn.onclick = () => startMode(btn.dataset.mode);
+});
+
+tapOverlay.onclick = () => {
+  reqWakeLock();
+  tapOverlay.hidden = true;
+  if (currentMode === 'hls') {
+    video.muted = false;
+    refreshAudioBtn();
+    video.play().catch(()=>{});
+  } else {
+    video.play().catch(()=>{});
+    if (!audioOn) toggleAudio();
+  }
+};
+
+/* === ULTRA-LOW LATENCY MSE / ManagedMediaSource ENGINE === */
+async function playMseOnce(session){
+  const signal = session.controller.signal;
+  let reader = null, source = null, media = null, mediaUrl = null, watchdog = null;
+  let lastFrame = Date.now(), lastAppend = Date.now();
+  let seq = 1, queue = [], pending = new Uint8Array(), prevPts = null, timeline = 0, pendingSample = null;
+  let appendedKeys = [], lastTrim = 0;
+
+  const fail = err => {
+    if (signal.aborted) return;
+    session.controller.abort();
+    if (reader) reader.cancel().catch(()=>{});
+    session.err = err;
+  };
+  watchdog = setInterval(() => {
+    if (signal.aborted || document.hidden) return;
+    const now = Date.now();
+    if (now - lastFrame > 8000) fail(new Error('Stream stalled'));
+    else if (source && source.updating && now - lastAppend > 6000) fail(new Error('Buffer stalled'));
+  }, 1000);
+
+  try {
+    const cfgRes = await fetch('/config.json', {cache:'no-store', signal});
+    if (!cfgRes.ok) throw new Error('Config unavailable');
+    const cfg = await cfgRes.json();
+    const mime = 'video/mp4; codecs="' + cfg.codec + '"';
+    const MS = [window.MediaSource, window.ManagedMediaSource].find(C => C && C.isTypeSupported(mime));
+    if (!MS) {
+      if (canNativeHLS) { startMode('hls'); return; }
+      throw new Error('MSE unsupported');
+    }
+    if (MS === window.ManagedMediaSource) video.disableRemotePlayback = true;
+    media = new MS();
+    mediaUrl = URL.createObjectURL(media);
+    video.muted = true;
+    video.src = mediaUrl;
+    await new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error('sourceopen timeout')), 4500);
+      media.addEventListener('sourceopen', () => { clearTimeout(t); res(); }, {once:true});
+      media.addEventListener('error', () => { clearTimeout(t); rej(new Error('MediaSource error')); }, {once:true});
+      signal.addEventListener('abort', () => { clearTimeout(t); rej(new Error('aborted')); }, {once:true});
+    });
+    source = media.addSourceBuffer(mime);
+    queue.push({data: H264Mux.init(cfg), keyTime: null});
+
+    const drain = () => {
+      if (signal.aborted || source.updating) return;
+      if (video.buffered.length && video.currentTime - lastTrim >= 5) {
+        const limit = video.currentTime - 8, start = video.buffered.start(0);
+        let boundary = null;
+        for (const k of appendedKeys) if (k <= limit && k > start + 0.001) boundary = k;
+        if (boundary !== null) {
+          try { lastTrim = video.currentTime; source.remove(start, boundary - 0.001); appendedKeys = appendedKeys.filter(k => k >= boundary); } catch (e) { fail(e); }
+          return;
+        }
+      }
+      if (!queue.length) return;
+      if (queue.length > 100) { fail(new Error('Queue overflow')); return; }
+      try {
+        const item = queue.shift();
+        source.appendBuffer(item.data);
+        if (item.keyTime !== null) appendedKeys.push(item.keyTime);
+      } catch (e) { fail(e); }
+    };
+
+    source.addEventListener('updateend', () => {
+      if (signal.aborted) return;
+      lastAppend = Date.now();
+      if (video.buffered.length) {
+        const i = video.buffered.length - 1, s = video.buffered.start(i), e = video.buffered.end(i);
+        const bufMs = Math.max(0, e - video.currentTime) * 1000;
+        if (video.currentTime < s || bufMs > 280) video.currentTime = Math.max(s, e - 0.07);
+        video.playbackRate = bufMs > 120 ? 1.06 : bufMs < 40 ? 0.98 : 1.0;
+        hudLat.textContent = 'Buffer ' + Math.round(bufMs) + ' ms';
+        if (video.paused && e - video.currentTime >= 0.06) {
+          video.play().then(() => { tapOverlay.hidden = true; }).catch(() => { tapOverlay.hidden = false; });
+        }
+      }
+      drain();
+    });
+    drain();
+
+    const resp = await fetch('/frames', {cache:'no-store', signal});
+    if (!resp.ok || !resp.body) throw new Error('Frames unavailable');
+    reader = resp.body.getReader();
+    while (!signal.aborted) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      const merged = new Uint8Array(pending.length + value.length);
+      merged.set(pending); merged.set(value, pending.length); pending = merged;
+      let off = 0;
+      while (pending.length - off >= 8) {
+        const dv = new DataView(pending.buffer, pending.byteOffset + off);
+        const sz = dv.getUint32(0), pts = dv.getUint32(4);
+        if (!sz || sz > 2097152) throw new Error('Bad frame size');
+        if (pending.length - off < 8 + sz) break;
+        const sample = H264Mux.accessUnit(pending.subarray(off + 8, off + 8 + sz));
+        if (prevPts !== null) {
+          const delta = (pts - prevPts) >>> 0;
+          if (!delta || delta > 0x7fffffff) throw new Error('PTS jump');
+          pendingSample.sample.duration = delta;
+          queue.push({data: H264Mux.fragment(seq++, pendingSample.time, [pendingSample.sample]),
+                      keyTime: pendingSample.sample.key ? pendingSample.time / 90000 : null});
+          timeline += delta;
+        }
+        prevPts = pts;
+        pendingSample = {sample, time: timeline};
+        lastFrame = Date.now();
+        off += 8 + sz;
+        drain();
+        if (document.body.dataset.state !== 'live') {
+          document.body.dataset.state = 'live';
+          liveTxt.textContent = T('live');
+        }
+      }
+      pending = pending.slice(off);
+    }
+  } finally {
+    clearInterval(watchdog);
+    if (reader) reader.cancel().catch(()=>{});
+    video.pause(); video.removeAttribute('src'); video.load();
+    if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  }
+}
+
+async function runMseLoop(){
+  const mySession = {stopped: false, controller: new AbortController(), abort(){ this.stopped = true; this.controller.abort(); }};
+  mseSession = mySession;
+  let mseFails = 0;
+  while (!mySession.stopped && currentMode === 'mse') {
+    mySession.controller = new AbortController();
+    const t0 = Date.now();
+    try {
+      await playMseOnce(mySession);
+      if (Date.now() - t0 > 6000) mseFails = 0;
+    } catch (e) {
+      mseFails++;
+      if (!mySession.stopped) {
+        if (mseFails >= 2 && canNativeHLS) {
+          showToast('HLS Auto-Fallback ✓');
+          startMode('hls');
+          return;
+        }
+        document.body.dataset.state = 'error';
+        liveTxt.textContent = T('err');
+      }
+    }
+    if (!mySession.stopped && currentMode === 'mse') {
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  }
+}
+
+/* === LIVE 48kHz STEREO GAME AUDIO ENGINE (Universal AudioBufferSourceNode for iOS Safari & All Browsers) === */
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+let audioCtx = null, audioGain = null, audioCtrl = null, audioOn = false;
+let audioStarting = false, audioDelayMs = 100, nextAudioTime = 0, audioRxPkts = 0;
+let audioBatchL = [], audioBatchR = [], audioBatchFrames = 0;
+
+function flushAudioBatch(){
+  if (!audioOn || !audioCtx || !audioGain || audioBatchFrames <= 0) {
+    audioBatchL = []; audioBatchR = []; audioBatchFrames = 0;
+    return;
+  }
+  const frames = audioBatchFrames;
+  const buf = audioCtx.createBuffer(2, frames, 48000);
+  const chL = buf.getChannelData(0), chR = buf.getChannelData(1);
+  let pos = 0;
+  for (let i = 0; i < audioBatchL.length; i++) {
+    chL.set(audioBatchL[i], pos);
+    chR.set(audioBatchR[i], pos);
+    pos += audioBatchL[i].length;
+  }
+  audioBatchL = []; audioBatchR = []; audioBatchFrames = 0;
+
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(()=>{});
+  const now = audioCtx.currentTime;
+  const targetLag = Math.max(0.05, audioDelayMs / 1000);
+  if (nextAudioTime < now + 0.015 || nextAudioTime > now + Math.max(0.55, targetLag + 0.35)) {
+    nextAudioTime = now + targetLag;
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(audioGain);
+  try {
+    src.start(nextAudioTime);
+    nextAudioTime += frames / 48000;
+  } catch {
+    nextAudioTime = 0;
+  }
+}
+
+function enqueueAudioInterleaved(f32){
+  const frames = f32.length >> 1;
+  if (!frames) return;
+  const l = new Float32Array(frames), r = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    l[i] = f32[i * 2];
+    r[i] = f32[i * 2 + 1];
+  }
+  audioBatchL.push(l);
+  audioBatchR.push(r);
+  audioBatchFrames += frames;
+  audioRxPkts++;
+  /* Coalesce ~21ms (1024 frames @ 48kHz) per BufferSourceNode for smooth zero-click Safari playback */
+  if (audioBatchFrames >= 1024) flushAudioBatch();
+}
+
+function refreshAudioBtn(){
+  const b = document.getElementById('btn-audio');
+  if (currentMode === 'hls') {
+    b.textContent = video.muted ? T('audioOff') : T('audioOn');
+    b.className = video.muted ? 'btn btn-primary' : 'btn btn-audio-on';
+  } else {
+    b.textContent = audioOn ? T('audioOn') : T('audioOff');
+    b.className = audioOn ? 'btn btn-audio-on' : 'btn btn-primary';
+  }
+}
+
+async function startWebAudio(){
+  if (audioOn || audioStarting) return;
+  audioStarting = true;
+  audioBatchL = []; audioBatchR = []; audioBatchFrames = 0;
+  nextAudioTime = 0; audioRxPkts = 0;
+
+  /* Bypass iPhone physical Silent Switch for Web Audio playback (iOS 16.4+ Safari) */
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { audioCtx = new AC({sampleRate: 48000}); }
+  catch { audioCtx = new AC(); }
+
+  audioGain = audioCtx.createGain();
+  audioGain.gain.value = Number(document.getElementById('vol-slider').value) / 100;
+  audioGain.connect(audioCtx.destination);
+
+  /* Synchronous 1-sample silent buffer unlock inside user gesture (critical for iOS Safari) */
+  try {
+    const sb = audioCtx.createBuffer(1, 1, audioCtx.sampleRate || 48000);
+    const ss = audioCtx.createBufferSource();
+    ss.buffer = sb;
+    ss.connect(audioGain);
+    ss.start(0);
+  } catch {}
+  const resumePromise = audioCtx.resume();
+  try { await resumePromise; } catch {}
+
+  audioOn = true;
+  audioStarting = false;
+  refreshAudioBtn();
+
+  (async () => {
+    while (audioOn) {
+      audioCtrl = new AbortController();
+      try {
+        const res = await fetch('/audio', {cache:'no-store', signal:audioCtrl.signal});
+        if (!res.ok || !res.body) throw new Error('Audio unavailable');
+        const rd = res.body.getReader();
+        let pend = new Uint8Array();
+        while (audioOn) {
+          const {value, done} = await rd.read();
+          if (done) break;
+          if (!value || !value.length) continue;
+          const m = new Uint8Array(pend.length + value.length);
+          m.set(pend); m.set(value, pend.length); pend = m;
+          let o = 0;
+          while (pend.length - o >= 8) {
+            const sz = new DataView(pend.buffer, pend.byteOffset + o).getUint32(0);
+            if (!sz || sz > 65536) throw new Error('Bad audio pkt');
+            if (pend.length - o < 8 + sz) break;
+            const raw = pend.slice(o + 8, o + 8 + sz);
+            enqueueAudioInterleaved(new Float32Array(raw.buffer, 0, raw.byteLength >> 2));
+            o += 8 + sz;
+          }
+          pend = pend.slice(o);
+        }
+      } catch {}
+      audioBatchL = []; audioBatchR = []; audioBatchFrames = 0; nextAudioTime = 0;
+      if (audioOn) await new Promise(r => setTimeout(r, 800));
+    }
+  })();
+}
+
+function stopWebAudio(){
+  audioOn = false;
+  audioStarting = false;
+  if (audioCtrl) { audioCtrl.abort(); audioCtrl = null; }
+  if (audioGain) { try { audioGain.disconnect(); } catch {} audioGain = null; }
+  if (audioCtx) { audioCtx.close().catch(()=>{}); audioCtx = null; }
+  audioBatchL = []; audioBatchR = []; audioBatchFrames = 0;
+  nextAudioTime = 0;
+  refreshAudioBtn();
+}
+
+function toggleAudio(){
+  reqWakeLock();
+  audioAutoDone = true;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (currentMode === 'hls') {
+    video.muted = !video.muted;
+    try { localStorage.setItem('ac_audio_muted', video.muted ? '1' : '0'); } catch {}
+    video.play().catch(()=>{});
+    refreshAudioBtn();
+    return;
+  }
+  if (audioOn) { try { localStorage.setItem('ac_audio_muted', '1'); } catch {} stopWebAudio(); }
+  else { try { localStorage.setItem('ac_audio_muted', '0'); } catch {} startWebAudio().catch(()=>{}); }
+}
+document.getElementById('btn-audio').onclick = toggleAudio;
+
+/* Audio is the automatic default: the first touch anywhere switches it on (iOS needs a gesture)
+ * unless the viewer explicitly muted it before. Never hijack clicks on #btn-audio / #tap-overlay! */
+let audioAutoDone = false;
+function autoAudioOnce(ev){
+  if (audioOn && audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(()=>{});
+  }
+  if (audioAutoDone) return;
+  if (ev && ev.target && ev.target.closest && ev.target.closest('#btn-audio, #tap-overlay')) return;
+  audioAutoDone = true;
+  let muted = false;
+  try { muted = localStorage.getItem('ac_audio_muted') === '1'; } catch {}
+  if (muted) return;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (currentMode === 'hls') { video.muted = false; video.play().catch(()=>{}); refreshAudioBtn(); }
+  else if (!audioOn) startWebAudio().catch(()=>{ audioAutoDone = false; });
+}
+['pointerdown','touchend','click'].forEach(ev => document.addEventListener(ev, autoAudioOnce, {passive:true}));
+
+document.getElementById('vol-slider').oninput = e => {
+  const v = Number(e.target.value);
+  document.getElementById('vol-val').textContent = v + '%';
+  if (audioGain) audioGain.gain.value = v / 100;
+};
+document.getElementById('delay-slider').oninput = e => {
+  const v = Number(e.target.value);
+  document.getElementById('delay-val').textContent = v + ' ms';
+  audioDelayMs = v;
+  nextAudioTime = 0;
+};
+
+/* === BITRATE / RECORDING / RTMP / STATUS POLLER === */
+let isRecording = false, isRtmpActive = false;
+
+document.querySelectorAll('#quality-row .qbtn').forEach(btn => {
+  btn.onclick = async () => {
+    const q = btn.dataset.q;
+    try {
+      const r = await fetch('/capture/quality?q=' + q, {method:'POST'});
+      const j = await r.json();
+      if (j.ok) {
+        showToast((q === '1440' ? '2K' : q === '2160' ? '4K' : q + 'p') + ' ✓');
+        setTimeout(() => location.reload(), 3500);
+      } else showToast(j.error || 'Stop recording first');
+    } catch {}
+  };
+});
+
+document.querySelectorAll('#bitrate-row .qbtn').forEach(btn => {
+  btn.onclick = async () => {
+    const kbps = btn.dataset.kbps;
+    try {
+      const r = await fetch('/capture/bitrate?kbps=' + kbps, {method:'POST'});
+      const j = await r.json();
+      if (j.ok) showToast((kbps/1000) + ' Mbps ✓');
+      else showToast(j.error || 'Stop recording first');
+    } catch {}
+  };
+});
+
+async function toggleRecording(){
+  try {
+    await fetch(isRecording ? '/record/stop' : '/record/start', {method:'POST'});
+    await pollStatus();
+    await loadRecordings();
+  } catch {}
+}
+document.getElementById('btn-rec').onclick = toggleRecording;
+document.getElementById('btn-rec2').onclick = toggleRecording;
+document.getElementById('btn-refresh-rec').onclick = loadRecordings;
+
+async function loadRecordings(){
+  try {
+    const r = await fetch('/recordings', {cache:'no-store'});
+    if (!r.ok) return;
+    const list = await r.json();
+    const box = document.getElementById('rec-list');
+    box.replaceChildren();
+    if (!list.length) {
+      const p = document.createElement('p'); p.className = 'note'; p.textContent = T('no_rec');
+      box.appendChild(p); return;
+    }
+    for (const item of list.reverse()) {
+      const row = document.createElement('div'); row.className = 'rec-item';
+      const nm = document.createElement('span');
+      nm.textContent = item.name + ' (' + (item.bytes/1048576).toFixed(1) + ' MB)';
+      const acts = document.createElement('div'); acts.className = 'rec-actions';
+      const dl = document.createElement('a'); dl.className = 'btn'; dl.href = '/recordings/' + encodeURIComponent(item.name); dl.download = item.name; dl.textContent = T('dl');
+      const rm = document.createElement('button'); rm.className = 'btn'; rm.textContent = T('del'); rm.disabled = !!item.active;
+      rm.onclick = async () => { await fetch('/recordings/' + encodeURIComponent(item.name), {method:'DELETE'}); loadRecordings(); };
+      acts.append(dl, rm); row.append(nm, acts); box.append(row);
+    }
+  } catch {}
+}
+
+document.getElementById('btn-rtmp-save').onclick = async () => {
+  const url = document.getElementById('rtmp-input').value.trim();
+  if (!url) return;
+  const r = await fetch('/rtmp/config', {method:'POST', body: url});
+  const j = await r.json();
+  showToast(j.ok ? 'RTMP Saved ✓' : 'Invalid RTMP URL');
+  pollStatus();
+};
+document.getElementById('btn-rtmp-toggle').onclick = async () => {
+  const url = document.getElementById('rtmp-input').value.trim();
+  const r = await fetch(isRtmpActive ? '/rtmp/stop' : '/rtmp/start', {method:'POST', body: isRtmpActive ? '' : url});
+  const j = await r.json();
+  showToast(j.ok ? (isRtmpActive ? 'RTMP Stopped' : 'RTMP Live!') : (j.error || 'RTMP Failed'));
+  pollStatus();
+};
+
+async function pollStatus(){
+  try {
+    const r = await fetch('/aircast/status', {cache:'no-store'});
+    if (!r.ok) return;
+    const s = await r.json();
+    const qTag = s.quality === 2160 ? '4K' : s.quality === 1440 ? '2K' : '';
+    hudVideo.textContent = `${qTag ? qTag + ' · ' : ''}${s.width||1920}×${s.height||1080} · ${(s.fps||60)} FPS · ${(s.live_kbps/1000).toFixed(1)} Mbps`;
+    document.querySelectorAll('#quality-row .qbtn').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.q) === Number(s.quality));
+    });
+    if (s.quality_fallback && !window.__qfb) { window.__qfb = true; showToast('رجع البث إلى 720p تلقائياً / Fell back to 720p'); }
+    document.querySelectorAll('#bitrate-row .qbtn').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.kbps) === Number(s.target_kbps));
+    });
+    const ab = document.getElementById('audio-badge');
+    const pk = Number(s.audio_packets || 0);
+    ab.textContent = (s.audio_live ? T('audioLive') : T('audioWait')) + (pk > 0 ? ' (' + pk + ')' : ' (0)');
+    if (s.plugin_log) ab.title = s.plugin_log;
+    isRecording = !!s.recording;
+    const rb = document.getElementById('btn-rec');
+    rb.classList.toggle('active', isRecording);
+    rb.textContent = isRecording ? T('recStop') : T('recStart');
+    document.getElementById('rec-badge').textContent = isRecording ? ('REC ' + Math.round(s.recording_seconds) + 's') : 'OFF';
+    isRtmpActive = !!s.rtmp_active;
+    document.getElementById('rtmp-badge').textContent = isRtmpActive ? (s.rtmp_connected ? 'LIVE' : '...') : (s.rtmp_configured ? 'READY' : 'OFF');
+    document.getElementById('btn-rtmp-toggle').textContent = isRtmpActive ? T('rtmp_stop') : T('rtmp_go');
+    if (s.standby) {
+      document.body.dataset.state = 'error';
+      liveTxt.textContent = T('standby');
+    }
+  } catch {}
+}
+
+applyLang();
+startMode(currentMode);
+pollStatus();
+loadRecordings();
+setInterval(pollStatus, 1500);
+</script>
+</body>
+</html>
