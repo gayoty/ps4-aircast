@@ -29,14 +29,18 @@ int main(int argc, char **argv) {
   st.clients = 1;
   st.ts_clients = 1;
   st.hls_ready = 1;
-  st.audio_live = 0;
+  st.rtmp_active = 1;
+  st.rtmp_connected = 1;
+  st.rtmp_configured = 1;
+  st.audio_live = 1;
+  st.audio_packets = 1840;
   st.port = 8580;
   st.alt_port = 8080;
   st.frames = 1420;
   st.http_hits = 3;
   snprintf(st.lan_ip, sizeof(st.lan_ip), "192.168.1.42");
 
-  const char *url = "http://192.168.1.42:8580";
+  const char *url = "https://ps4-aircast-production.up.railway.app";
   ac_qr_t qr;
   if (ac_qr_encode(url, &qr) != 0) {
     fprintf(stderr, "QR encode failed\n");
@@ -45,14 +49,14 @@ int main(int argc, char **argv) {
 
   ac_render_t rp;
   memset(&rp, 0, sizeof(rp));
-  rp.selected = 5;
-  rp.sel_anim = 5.0f;
-  rp.qr_mode = AC_QR_WEB;
+  rp.selected = 0;
+  rp.sel_anim = 0.0f;
+  rp.qr_mode = AC_QR_CLOUD;
   rp.enter_cross = 1;
   rp.audio_plugin_enabled = 1;
   rp.qr = &qr;
   rp.qr_url = url;
-  rp.version = "01.09";
+  rp.version = "01.10";
 
   ac_render_frame(fb, bg, &ft, &st, &rp);
 

@@ -4,7 +4,7 @@
 #   1. ps4aircast-daemon.elf  (PS4 hardware VCE capture + MSE + MPEG-TS + Apple HLS + Audio + RTMP)
 #   2. ps4aircast_audio_tap.prx (GoldHEN game audio tap + L1+R1+Touchpad in-game overlay)
 #   3. eboot.bin              (PS4 1080p Arabic/English TV UI with live scannable QR code)
-#   4. PS4AirCast-v01.09.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
+#   4. PS4AirCast-v01.10.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
 set -euo pipefail
 
 ROOT="/home/antigravity/ps4-aircast"
@@ -17,7 +17,7 @@ export GOLDHEN_SDK="/home/antigravity/ps4-sdk/GoldHEN_Plugins_SDK"
 export VO_AACENC_DIR="/home/antigravity/ps4-sdk/vo-aacenc"
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
-VERSION="01.09"
+VERSION="01.10"
 APP_VER="$VERSION"
 TITLE_ID="ACST00001"
 CONTENT_ID="IV0000-${TITLE_ID}_00-PS4AIRCAST000000"
@@ -112,13 +112,101 @@ assert "#define PBS_HTTP_DEFAULT_PORT 7520" in sh
 sh = sh.replace("#define PBS_HTTP_DEFAULT_PORT 7520", "#define PBS_HTTP_DEFAULT_PORT 8580", 1)
 open(srv_h_p, "w", encoding="utf-8").write(sh)
 
-# 2. Rebrand RTMP bridge paths & notifications to PS4 AirCast (isolate plugin state!)
+# 2. Rebrand RTMP bridge paths & notifications to PS4 AirCast + Railway Cloud default + infinite auto-reconnect
 rb = open(rtmp_p, "r", encoding="utf-8").read()
 rb = rb.replace('"/data/orbiscast"', '"/data/ps4aircast"')
 rb = rb.replace('"/data/orbiscast/rtmp.cfg"', '"/data/ps4aircast/rtmp.cfg"')
 rb = rb.replace('"/data/orbiscast/streaming"', '"/data/ps4aircast/rtmp_streaming"')
 rb = rb.replace('"/data/GoldHEN/orbiscast_streaming"', '"/data/ps4aircast/rtmp_state_only"')
 rb = rb.replace("OrbisCast", "PS4 AirCast")
+# Default to user's Railway RTMP ingest when no custom rtmp.cfg exists
+rb_cfg_anchor = """  FILE *f = fopen(ORBISCAST_CFG, "r");
+  if (!f) {
+    return;
+  }"""
+assert rb_cfg_anchor in rb
+rb = rb.replace(
+    rb_cfg_anchor,
+    """  FILE *f = fopen(ORBISCAST_CFG, "r");
+  if (!f) {
+    snprintf(bridge.saved_url, sizeof(bridge.saved_url), "rtmp://gondola.proxy.rlwy.net:29240/live/ps4");
+    return;
+  }""",
+    1,
+)
+# Infinite bounded-backoff auto-reconnect (2s..10s) so Railway cloud stream always recovers after network blips
+rb_loop_anchor = "  while (attempts <= RTMP_MAX_RECONNECTS) {"
+assert rb_loop_anchor in rb
+rb = rb.replace(rb_loop_anchor, "  while (1) {", 1)
+rb_fail1 = """      if (stop || attempts >= RTMP_MAX_RECONNECTS) {
+        break;
+      }
+      attempts++;
+      pthread_mutex_lock(&bridge.lock);
+      bridge.reconnects++;
+      pthread_mutex_unlock(&bridge.lock);
+      ps4_rtmp_bridge_notify("PS4 AirCast · Connection lost. Reconnecting…");
+      if (sleep_interruptible_ms(2000 * attempts)) {
+        break;
+      }"""
+assert rb_fail1 in rb
+rb = rb.replace(
+    rb_fail1,
+    """      if (stop) {
+        break;
+      }
+      attempts++;
+      pthread_mutex_lock(&bridge.lock);
+      bridge.reconnects++;
+      pthread_mutex_unlock(&bridge.lock);
+      if (attempts == 1) ps4_rtmp_bridge_notify("PS4 AirCast · Reconnecting to Cloud...");
+      int wait_ms = attempts < 5 ? 2000 * attempts : 10000;
+      if (sleep_interruptible_ms(wait_ms)) {
+        break;
+      }""",
+    1,
+)
+rb_fail2 = """    attempts++;
+    if (attempts > RTMP_MAX_RECONNECTS) {
+      break;
+    }
+    pthread_mutex_lock(&bridge.lock);
+    bridge.reconnects++;
+    bridge.head = 0;
+    bridge.tail = 0;
+    bridge.count = 0;
+    bridge.wait_keyframe = 1;
+    pthread_mutex_unlock(&bridge.lock);
+    ps4_rtmp_bridge_notify("PS4 AirCast · Connection lost. Reconnecting…");
+    if (sleep_interruptible_ms(2000 * attempts)) {
+      break;
+    }"""
+assert rb_fail2 in rb
+rb = rb.replace(
+    rb_fail2,
+    """    attempts++;
+    pthread_mutex_lock(&bridge.lock);
+    bridge.reconnects++;
+    bridge.head = 0;
+    bridge.tail = 0;
+    bridge.count = 0;
+    bridge.wait_keyframe = 1;
+    pthread_mutex_unlock(&bridge.lock);
+    if (attempts == 1) ps4_rtmp_bridge_notify("PS4 AirCast · Cloud link dropped. Reconnecting...");
+    int wait_ms2 = attempts < 5 ? 2000 * attempts : 10000;
+    if (sleep_interruptible_ms(wait_ms2)) {
+      break;
+    }""",
+    1,
+)
+# Reset attempts counter once a session streams healthy frames
+rb_sent_anchor = "      if (is_audio) {\n        bridge.audio_sent++;\n      } else {\n        bridge.frames_sent++;\n      }"
+assert rb_sent_anchor in rb
+rb = rb.replace(
+    rb_sent_anchor,
+    "      if (is_audio) {\n        bridge.audio_sent++;\n      } else {\n        bridge.frames_sent++;\n        if (attempts > 0 && bridge.frames_sent > 30) attempts = 0;\n      }",
+    1,
+)
 open(rtmp_p, "w", encoding="utf-8").write(rb)
 
 # 3. FW 9.00 verified SDK copyin fallback in kernel_write.c
@@ -588,10 +676,13 @@ aircast_routes = route_anchor + """
     live.key_request = 1;
     pthread_mutex_unlock(&live.lock);
     if (sps_len && pps_len) ps4_rtmp_bridge_set_sps_pps(sps, sps_len, pps, pps_len);
+    unlink("/data/ps4aircast/cloud_off");
     int rc = ps4_rtmp_bridge_start(decoded[0] ? decoded : NULL, w, h, f, AIRCAST_AUDIO_RATE, AIRCAST_AUDIO_CHANNELS);
     reply(fd, "application/json", rc == 0 ? "{\\"ok\\":true}" : "{\\"ok\\":false}", rc == 0 ? 11 : 12);
   }
   else if (!strcmp(method, "POST") && !strcmp(path, "/rtmp/stop")) {
+    int cfd = open("/data/ps4aircast/cloud_off", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (cfd >= 0) close(cfd);
     ps4_rtmp_bridge_stop();
     reply(fd, "application/json", "{\\"ok\\":true}", 11);
   }"""
@@ -949,10 +1040,32 @@ static void ac_crash_handler(int sig, siginfo_t *info, void *context) {
   if (sig == SIGABRT) abort();
 }
 
+static uint64_t ac_last_real_aac_ms = 0;
+static uint64_t ac_last_rtmp_aac_ms = 0;
+static const uint8_t ac_aac_silence_raw[6] = {0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c};
+
+static uint64_t ac_mono_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000ULL + (uint64_t)(t.tv_nsec / 1000000ULL);
+}
+
 static void ac_on_aac_raw(const uint8_t *aac, size_t len) {
   aircast_ts_feed_audio_aac(aac, len);
   if (ps4_rtmp_bridge_is_active()) {
+    uint64_t now = ac_mono_ms();
+    ac_last_real_aac_ms = now;
+    ac_last_rtmp_aac_ms = now;
     ps4_rtmp_bridge_feed_aac(aac, len, 0);
+  }
+}
+
+static void ac_rtmp_aac_silence_tick(void) {
+  if (!ps4_rtmp_bridge_is_active()) return;
+  uint64_t now = ac_mono_ms();
+  if (now - ac_last_real_aac_ms >= 120ULL && now - ac_last_rtmp_aac_ms >= 21ULL) {
+    ac_last_rtmp_aac_ms = now;
+    ps4_rtmp_bridge_feed_aac(ac_aac_silence_raw, sizeof(ac_aac_silence_raw), 0);
   }
 }
 
@@ -1223,21 +1336,27 @@ m = m.replace(
     1,
 )
 
-# Ready notification + clear standby
+# Ready notification + auto-start Railway Cloud RTMP + clear standby
 m_ready = "  server_ready = 1;"
 assert m_ready in m
-m = m.replace(m_ready, """  if (!server_ready) {
-    char ip[64], nmsg[192], bst[64];
+m = m.replace(m_ready, """  if (sps_len && pps_len) ps4_rtmp_bridge_set_sps_pps(sps, sps_len, pps, pps_len);
+  if (!server_ready) {
+    char ip[64], nmsg[220], bst[64];
     aircast_detect_lan_ip(ip, sizeof(ip));
     snprintf(bst, sizeof(bst), "08_http_ok port=%d ip=%s", pbs_h264_server_port(), ip[0] ? ip : "?");
     ac_boot_stage(bst);
-    if (ip[0])
-      snprintf(nmsg, sizeof(nmsg), "PS4 AirCast LIVE at http://%s:%d — Scan QR or open on iPhone!", ip, pbs_h264_server_port());
-    else
-      snprintf(nmsg, sizeof(nmsg), "PS4 AirCast LIVE on port %d — Open on your iPhone!", pbs_h264_server_port());
+    int cloud_off_fd = open("/data/ps4aircast/cloud_off", O_RDONLY);
+    if (cloud_off_fd >= 0) {
+      close(cloud_off_fd);
+    } else if (!ps4_rtmp_bridge_is_active()) {
+      int crc = ps4_rtmp_bridge_start(NULL, width, height, PBS_PS4_CAPTURE_FPS,
+                                      AIRCAST_AUDIO_RATE, AIRCAST_AUDIO_CHANNELS);
+      fprintf(log, "Auto-start Railway Cloud RTMP -> rc=%d\\n", crc);
+    }
+    snprintf(nmsg, sizeof(nmsg), "PS4 AirCast LIVE! https://ps4-aircast-production.up.railway.app");
     ps4_rtmp_bridge_notify(nmsg);
     if (ac_plugin_auto == 1) {
-      ps4_rtmp_bridge_notify("PS4 AirCast: Game audio plugin ready! Restart your game once for sound.");
+      ps4_rtmp_bridge_notify("PS4 AirCast: Universal audio plugin installed! Reboot once for full sound.");
     }
   }
   server_ready = 1;
@@ -1247,6 +1366,12 @@ m = m.replace(m_ready, """  if (!server_ready) {
     rp_standby = 0;
     retries = 0;
     ps4_rtmp_bridge_set_standby(0);
+    int cloud_off_fd = open("/data/ps4aircast/cloud_off", O_RDONLY);
+    if (cloud_off_fd >= 0) close(cloud_off_fd);
+    else if (!ps4_rtmp_bridge_is_active()) {
+      (void)ps4_rtmp_bridge_start(NULL, width, height, PBS_PS4_CAPTURE_FPS,
+                                  AIRCAST_AUDIO_RATE, AIRCAST_AUDIO_CHANNELS);
+    }
   }""", 1)
 
 m_cleanup = """cleanup:
@@ -1263,11 +1388,12 @@ m = m.replace(
     1,
 )
 
-# Main loop: check shutdown + standby preemption + intentional bitrate reopen
+# Main loop: check shutdown + AAC silence keepalive + standby preemption + intentional bitrate reopen
 m_loop = "  while (pbs_h264_server_running() && (!deadline || milliseconds() < deadline)) {"
 assert m_loop in m
 m = m.replace(m_loop, """  uint64_t next_sd_check = began + 500;
   while (pbs_h264_server_running() && !ac_shutdown_requested && (!deadline || milliseconds() < deadline)) {
+    ac_rtmp_aac_silence_tick();
     if (milliseconds() >= next_sd_check) {
       if (ac_check_shutdown(log)) break;
       next_sd_check = milliseconds() + 500;

@@ -7,11 +7,12 @@
 #include <string.h>
 #include "aircast_gfx.h"
 
-#define AC_QR_WEB 0
-#define AC_QR_ALT 1
-#define AC_QR_VLC 2
-#define AC_QR_HLS 3
-#define AC_QR_MODE_COUNT 4
+#define AC_QR_CLOUD 0
+#define AC_QR_WEB 1
+#define AC_QR_ALT 2
+#define AC_QR_VLC 3
+#define AC_QR_HLS 4
+#define AC_QR_MODE_COUNT 5
 
 #define AC_ROW_COUNT 6
 
@@ -68,6 +69,7 @@ static const char *ac_quality_label_ar(uint32_t tier) {
 }
 
 static const char *ac_qr_mode_label_ar(int mode) {
+  if (mode == AC_QR_CLOUD) return AR_QR_MODE_CLOUD;
   if (mode == AC_QR_ALT) return AR_QR_MODE_ALT;
   if (mode == AC_QR_VLC) return AR_QR_MODE_VLC;
   if (mode == AC_QR_HLS) return AR_QR_MODE_HLS;
@@ -75,10 +77,11 @@ static const char *ac_qr_mode_label_ar(int mode) {
 }
 
 static const char *ac_qr_mode_badge_en(int mode) {
-  if (mode == AC_QR_ALT) return "Safari / Chrome · Alt Port 8080";
-  if (mode == AC_QR_VLC) return "VLC / Infuse (MPEG-TS)";
-  if (mode == AC_QR_HLS) return "iPhone AirPlay / PiP (HLS)";
-  return "iPhone Safari · Ultra-Low Latency";
+  if (mode == AC_QR_CLOUD) return "Railway Cloud · Share Worldwide (5G / PC / iPhone)";
+  if (mode == AC_QR_ALT) return "Local Wi-Fi · Alt Port 8080";
+  if (mode == AC_QR_VLC) return "Local Wi-Fi · VLC / Infuse (MPEG-TS)";
+  if (mode == AC_QR_HLS) return "Local Wi-Fi · Apple AirPlay (HLS)";
+  return "Local Wi-Fi · Ultra-Low Latency";
 }
 
 static void ac_render_frame(uint32_t *fb, const uint32_t *bg, const ac_fonts_t *ft,
@@ -161,7 +164,8 @@ static void ac_render_frame(uint32_t *fb, const uint32_t *bg, const ac_fonts_t *
 
   /* Row 0: QR Mode */
   rows[0].title = AR_ROW_QR_TITLE;
-  rows[0].sub = (rp->qr_mode == AC_QR_ALT) ? AR_ROW_QR_SUB_ALT
+  rows[0].sub = (rp->qr_mode == AC_QR_CLOUD) ? AR_ROW_QR_SUB_CLOUD
+               : (rp->qr_mode == AC_QR_ALT) ? AR_ROW_QR_SUB_ALT
                : (rp->qr_mode == AC_QR_VLC) ? AR_ROW_QR_SUB_VLC
                : (rp->qr_mode == AC_QR_HLS) ? AR_ROW_QR_SUB_HLS : AR_ROW_QR_SUB_WEB;
   snprintf(rows[0].val, sizeof(rows[0].val), "%s", ac_qr_mode_label_ar(rp->qr_mode));
@@ -279,26 +283,28 @@ static void ac_render_frame(uint32_t *fb, const uint32_t *bg, const ac_fonts_t *
   ac_aa_rrect(fb, qx, qy, qw, qh, 28.0f,
               ac_argb(228, 12, 20, 38), 2.0f, ac_argb(120, 48, 175, 255));
 
-  /* Mode switcher tabs at top of QR card (4 modes: Web 8580, Alt 8080, VLC, HLS) */
-  static const char *const tab_labels[4] = {"Web 8580", "Port 8080", "VLC App", "Apple HLS"};
-  float tab_w = 138.0f;
-  float tab_gap = 10.0f;
-  float tabs_total = tab_w * 4.0f + tab_gap * 3.0f;
+  /* Mode switcher tabs at top of QR card (5 modes: Cloud, Web 8580, Port 8080, VLC, HLS) */
+  static const char *const tab_labels[5] = {"Cloud", "Web 8580", "Port 8080", "VLC App", "Apple HLS"};
+  float tab_w = 112.0f;
+  float tab_gap = 8.0f;
+  float tabs_total = tab_w * 5.0f + tab_gap * 4.0f;
   float tx0 = qcx - tabs_total * 0.5f;
-  for (int t = 0; t < 4; t++) {
+  for (int t = 0; t < 5; t++) {
     int active = (t == rp->qr_mode);
     float tx = tx0 + (float)t * (tab_w + tab_gap);
     ac_aa_rrect(fb, tx, qy + 24.0f, tab_w, 40.0f, 12.0f,
-                active ? ac_argb(245, 0, 118, 224) : ac_argb(180, 22, 32, 54),
-                1.0f, active ? ac_argb(200, 110, 220, 255) : ac_argb(35, 255, 255, 255));
-    ac_draw_text_center(fb, ft, AC_FONT_B_18, tx + tab_w * 0.5f, qy + 34.0f,
+                active ? (t == AC_QR_CLOUD ? ac_argb(245, 22, 163, 74) : ac_argb(245, 0, 118, 224))
+                       : ac_argb(180, 22, 32, 54),
+                1.0f, active ? ac_argb(200, 134, 239, 172) : ac_argb(35, 255, 255, 255));
+    ac_draw_text_center(fb, ft, AC_FONT_R_16, tx + tab_w * 0.5f, qy + 35.0f,
                         active ? ac_argb(255, 255, 255, 255) : ac_argb(255, 150, 170, 198),
                         tab_labels[t]);
   }
 
   /* Arabic scan heading */
   ac_draw_text_center(fb, ft, AC_FONT_B_26, qcx, qy + 82.0f, ac_argb(255, 244, 249, 255), AR_SCAN_TITLE);
-  ac_draw_text_center(fb, ft, AC_FONT_R_16, qcx, qy + 120.0f, ac_argb(255, 130, 198, 255),
+  ac_draw_text_center(fb, ft, AC_FONT_R_16, qcx, qy + 120.0f,
+                      rp->qr_mode == AC_QR_CLOUD ? ac_argb(255, 134, 239, 172) : ac_argb(255, 130, 198, 255),
                       ac_qr_mode_badge_en(rp->qr_mode));
 
   /* Crisp 388x388 White Rounded Square with ISO QR Code */
@@ -306,43 +312,67 @@ static void ac_render_frame(uint32_t *fb, const uint32_t *bg, const ac_fonts_t *
   int qr_bx = (int)(qcx - (float)qr_box * 0.5f);
   int qr_by = (int)(qy + 154.0f);
   ac_aa_rrect(fb, (float)(qr_bx - 8), (float)(qr_by - 8), (float)(qr_box + 16), (float)(qr_box + 16),
-              26.0f, ac_argb(38, 56, 198, 255), 0.0f, 0);
+              26.0f, rp->qr_mode == AC_QR_CLOUD ? ac_argb(46, 34, 197, 94) : ac_argb(38, 56, 198, 255), 0.0f, 0);
   ac_aa_rrect(fb, (float)qr_bx, (float)qr_by, (float)qr_box, (float)qr_box,
               22.0f, ac_argb(255, 255, 255, 255), 0.0f, 0);
   if (rp->qr && rp->qr->size > 0) {
     ac_draw_qr(fb, rp->qr, qr_bx, qr_by, qr_box);
   } else {
     ac_draw_text_center(fb, ft, AC_FONT_B_22, qcx, (float)(qr_by + qr_box / 2 - 12),
-                        ac_argb(255, 40, 50, 70), "Waiting for LAN IP...");
+                        ac_argb(255, 40, 50, 70), "Waiting for Network...");
   }
 
-  /* Direct readable URL pill under QR */
-  const char *show_url = (rp->qr_url && rp->qr_url[0]) ? rp->qr_url : "http://<PS4-IP>:8580";
-  ac_aa_rrect(fb, qx + 36.0f, qy + 566.0f, qw - 72.0f, 52.0f, 14.0f,
-              ac_argb(230, 7, 13, 26), 1.5f, ac_argb(90, 56, 189, 248));
-  ac_draw_text_center(fb, ft, AC_FONT_B_22, qcx, qy + 580.0f, ac_argb(255, 118, 224, 255), show_url);
+  /* Direct readable URL pill under QR (auto-scales font for long HTTPS domains) */
+  const char *show_url = (rp->qr_url && rp->qr_url[0]) ? rp->qr_url : "https://ps4-aircast-production.up.railway.app";
+  ac_aa_rrect(fb, qx + 26.0f, qy + 566.0f, qw - 52.0f, 52.0f, 14.0f,
+              ac_argb(230, 7, 13, 26), 1.5f,
+              rp->qr_mode == AC_QR_CLOUD ? ac_argb(120, 34, 197, 94) : ac_argb(90, 56, 189, 248));
+  int url_font = AC_FONT_B_22;
+  float url_y = qy + 580.0f;
+  if (ac_measure_text(ft, AC_FONT_B_22, show_url) > qw - 76.0f) {
+    url_font = AC_FONT_B_18;
+    url_y = qy + 582.0f;
+  }
+  if (ac_measure_text(ft, url_font, show_url) > qw - 76.0f) {
+    url_font = AC_FONT_R_16;
+    url_y = qy + 584.0f;
+  }
+  ac_draw_text_center(fb, ft, url_font, qcx, url_y, ac_argb(255, 118, 224, 255), show_url);
 
-  /* Live Telemetry Mini-Grid (2 clean cells: Ports & Live Encoder/Hit Counter) */
+  /* Live Telemetry Mini-Grid (2 clean cells: Cloud/Ports & Live Encoder/Hit Counter) */
   float gy = qy + 634.0f;
   float gw = (qw - 84.0f) * 0.5f;
   char c1[64], c2[64];
-  if (st->alt_port) {
+  uint32_t c1_col = ac_argb(255, 218, 232, 250);
+  if (rp->qr_mode == AC_QR_CLOUD) {
+    if (st->rtmp_connected) {
+      snprintf(c1, sizeof(c1), "Cloud: LIVE (Railway)");
+      c1_col = ac_argb(255, 110, 242, 165);
+    } else if (st->rtmp_active) {
+      snprintf(c1, sizeof(c1), "Cloud: Connecting...");
+      c1_col = ac_argb(255, 255, 206, 92);
+    } else {
+      snprintf(c1, sizeof(c1), "Cloud: Offline");
+      c1_col = ac_argb(255, 255, 120, 130);
+    }
+  } else if (st->alt_port) {
     snprintf(c1, sizeof(c1), "Ports: %u / %u", (unsigned)(st->port ? st->port : 8580), (unsigned)st->alt_port);
   } else {
-    snprintf(c1, sizeof(c1), "IP: %s : %u", st->lan_ip[0] ? st->lan_ip : "---", (unsigned)(st->port ? st->port : 8580));
+    snprintf(c1, sizeof(c1), "IP: %.36s:%u", st->lan_ip[0] ? st->lan_ip : "---", (unsigned)(st->port ? st->port : 8580));
   }
-  snprintf(c2, sizeof(c2), "%dp%d · %lluf · Hits:%llu",
+  snprintf(c2, sizeof(c2), "%dp%d · %lluf · Aud:%llu",
            st->height ? st->height : 720, st->fps ? st->fps : 60,
-           (unsigned long long)st->frames, (unsigned long long)st->http_hits);
+           (unsigned long long)st->frames, (unsigned long long)st->audio_packets);
 
   ac_aa_rrect(fb, qx + 36.0f, gy, gw, 50.0f, 12.0f, ac_argb(180, 18, 28, 50), 1.0f, ac_argb(35, 255, 255, 255));
-  ac_draw_text_center(fb, ft, AC_FONT_R_19, qx + 36.0f + gw * 0.5f, gy + 14.0f, ac_argb(255, 218, 232, 250), c1);
+  ac_draw_text_center(fb, ft, AC_FONT_R_19, qx + 36.0f + gw * 0.5f, gy + 14.0f, c1_col, c1);
 
   ac_aa_rrect(fb, qx + 48.0f + gw, gy, gw, 50.0f, 12.0f, ac_argb(180, 18, 28, 50), 1.0f, ac_argb(35, 255, 255, 255));
   ac_draw_text_center(fb, ft, AC_FONT_R_19, qx + 48.0f + gw * 1.5f, gy + 14.0f, ac_argb(255, 126, 240, 188), c2);
 
   /* Bottom helper note inside QR card */
-  ac_draw_text_center(fb, ft, AC_FONT_R_16, qcx, qy + 706.0f, ac_argb(255, 142, 166, 198), AR_SCAN_SUB);
+  ac_draw_text_center(fb, ft, AC_FONT_R_16, qcx, qy + 706.0f, ac_argb(255, 142, 166, 198),
+                      rp->qr_mode == AC_QR_CLOUD ? AR_SCAN_SUB_CLOUD : AR_SCAN_SUB);
 
   /* === 4. BOTTOM CONTROLLER HINT BAR (y = 990..1052) === */
   char bar[384];

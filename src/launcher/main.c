@@ -37,9 +37,10 @@ extern int sysctl(const int *, unsigned int, void *, size_t *, const void *, siz
 #include "aircast_plugins_ini.h"
 
 #ifndef AIRCAST_VERSION
-#define AIRCAST_VERSION "01.09"
+#define AIRCAST_VERSION "01.10"
 #endif
 
+#define AC_CLOUD_WEB_URL "https://ps4-aircast-production.up.railway.app"
 #define AC_VIDEO_BYTES (AC_W * AC_H * 4)
 #define AC_VIDEO_ALIGN 0x200000
 #define AC_HTTP_PORT_BASE 8580
@@ -876,10 +877,10 @@ int main(void) {
 
   int selected = 0;
   float sel_anim = 0.0f;
-  int qr_mode = AC_QR_WEB;
+  int qr_mode = AC_QR_CLOUD;
   int audio_plugin_enabled = poller.st.audio_plugin_enabled ||
                              ac_plugins_ini_is_installed(AC_PLUGIN_INI_PATH, AC_PLUGIN_PRX_DST);
-  char qr_url[96] = "";
+  char qr_url[128] = "";
   ac_qr_t qr;
   memset(&qr, 0, sizeof(qr));
 
@@ -920,14 +921,18 @@ int main(void) {
     pthread_mutex_unlock(&poller.mu);
     if (st.live) audio_plugin_enabled = st.audio_plugin_enabled;
 
-    /* Update QR code whenever IP, port, or QR mode changes */
-    if (st.lan_ip[0]) {
-      char want[96];
-      unsigned use_port = (qr_mode == AC_QR_ALT) ? (unsigned)(st.alt_port ? st.alt_port : 8080) : (unsigned)daemon_port;
-      const char *suffix = (qr_mode == AC_QR_VLC) ? "/stream.ts"
-                         : (qr_mode == AC_QR_HLS) ? "/live.m3u8" : "";
-      snprintf(want, sizeof(want), "http://%s:%u%s", st.lan_ip, use_port, suffix);
-      if (strcmp(want, qr_url) != 0) {
+    /* Update QR code whenever Cloud/IP, port, or QR mode changes */
+    {
+      char want[128] = "";
+      if (qr_mode == AC_QR_CLOUD) {
+        snprintf(want, sizeof(want), "%s", AC_CLOUD_WEB_URL);
+      } else if (st.lan_ip[0]) {
+        unsigned use_port = (qr_mode == AC_QR_ALT) ? (unsigned)(st.alt_port ? st.alt_port : 8080) : (unsigned)daemon_port;
+        const char *suffix = (qr_mode == AC_QR_VLC) ? "/stream.ts"
+                           : (qr_mode == AC_QR_HLS) ? "/live.m3u8" : "";
+        snprintf(want, sizeof(want), "http://%s:%u%s", st.lan_ip, use_port, suffix);
+      }
+      if (want[0] && strcmp(want, qr_url) != 0) {
         if (ac_qr_encode(want, &qr) == 0) {
           snprintf(qr_url, sizeof(qr_url), "%s", want);
           force_redraw = 2;

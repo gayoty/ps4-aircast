@@ -46,9 +46,9 @@
 #define ATTR_HIDDEN __attribute__((weak)) __attribute__((visibility("hidden")))
 
 ATTR_PUBLIC const char *g_pluginName = "ps4aircast_audio_tap";
-ATTR_PUBLIC const char *g_pluginDesc = "PS4 AirCast universal system & app audio tap (v01.09)";
+ATTR_PUBLIC const char *g_pluginDesc = "PS4 AirCast universal system & app audio tap (v01.10)";
 ATTR_PUBLIC const char *g_pluginAuth = "PS4 AirCast";
-ATTR_PUBLIC uint32_t g_pluginVersion = 0x00010900;
+ATTR_PUBLIC uint32_t g_pluginVersion = 0x00010a00;
 
 typedef int32_t (*audio_open_fn)(int32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t);
 typedef int32_t (*audio_close_fn)(int32_t);

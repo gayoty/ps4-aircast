@@ -427,27 +427,31 @@ static void ac_draw_text_center(uint32_t *fb, const ac_fonts_t *ft, int font_id,
 }
 
 /* ============================================================================
- * ISO/IEC 18004 QR Code Encoder (Versions 2 & 3, ECC-M, up to 42 ASCII bytes)
+ * ISO/IEC 18004 QR Code Encoder (Versions 2/3 ECC-M & Version 4 ECC-L, up to 78 ASCII bytes)
  * ============================================================================ */
 
 typedef struct {
-  int size; /* 25 or 29, 0 if invalid */
-  uint8_t mod[29][29];
+  int size; /* 25, 29, or 33; 0 if invalid */
+  uint8_t mod[33][33];
 } ac_qr_t;
 
 static int ac_qr_encode(const char *text, ac_qr_t *out) {
   memset(out, 0, sizeof(*out));
   if (!text) return -1;
   size_t len = strlen(text);
-  if (len == 0 || len > 42) return -1;
+  if (len == 0 || len > 78) return -1;
   for (size_t i = 0; i < len; i++) {
     if ((unsigned char)text[i] > 127) return -1;
   }
-  int ver = (len <= 26) ? 2 : 3;
-  int size = (ver == 2) ? 25 : 29;
-  int dc = (ver == 2) ? 28 : 44;
-  int ec = (ver == 2) ? 16 : 26;
-  int ap = (ver == 2) ? 18 : 22;
+  int ver, size, dc, ec, ap, ecc_bits;
+  if (len <= 26) {
+    ver = 2; size = 25; dc = 28; ec = 16; ap = 18; ecc_bits = 0; /* ECC-M */
+  } else if (len <= 42) {
+    ver = 3; size = 29; dc = 44; ec = 26; ap = 22; ecc_bits = 0; /* ECC-M */
+  } else {
+    ver = 4; size = 33; dc = 80; ec = 20; ap = 26; ecc_bits = 1; /* ECC-L (1 RS block) */
+  }
+  (void)ver;
 
   uint8_t exp_t[512], log_t[256];
   int v = 1;
@@ -471,7 +475,7 @@ static int ac_qr_encode(const char *text, ac_qr_t *out) {
     glen++;
   }
 
-  uint8_t bits[512];
+  uint8_t bits[768];
   int blen = 0;
   #define QR_PUSH(val, n) do { for (int _b = (n) - 1; _b >= 0; _b--) bits[blen++] = (uint8_t)(((val) >> _b) & 1); } while (0)
   QR_PUSH(4, 4);
@@ -481,7 +485,7 @@ static int ac_qr_encode(const char *text, ac_qr_t *out) {
   while (blen & 7) bits[blen++] = 0;
   #undef QR_PUSH
 
-  uint8_t cw[80];
+  uint8_t cw[112];
   int dlen = 0;
   for (int i = 0; i < blen; i += 8) {
     uint8_t b = 0;
@@ -505,7 +509,7 @@ static int ac_qr_encode(const char *text, ac_qr_t *out) {
   }
   for (int i = 0; i < ec; i++) cw[dc + i] = rem[i];
 
-  uint8_t base[29][29], res[29][29];
+  uint8_t base[33][33], res[33][33];
   memset(base, 0, sizeof(base));
   memset(res, 0, sizeof(res));
 
@@ -537,7 +541,7 @@ static int ac_qr_encode(const char *text, ac_qr_t *out) {
   }
   for (int i = 0; i < 8; i++) { res[8][size - 1 - i] = 1; res[size - 1 - i][8] = 1; }
 
-  int bi = 0, dir = -1;
+  int bi = 0, dir = -1, total_bits = (dc + ec) * 8;
   for (int col = size - 1; col > 0; col -= 2) {
     if (col == 6) col--;
     for (int step = 0; step < size; step++) {
@@ -545,7 +549,7 @@ static int ac_qr_encode(const char *text, ac_qr_t *out) {
       for (int k = 0; k < 2; k++) {
         int cc = col - k;
         if (!res[row][cc]) {
-          base[row][cc] = (uint8_t)((cw[bi >> 3] >> (7 - (bi & 7))) & 1);
+          base[row][cc] = (bi < total_bits) ? (uint8_t)((cw[bi >> 3] >> (7 - (bi & 7))) & 1) : 0;
           bi++;
         }
       }
@@ -555,7 +559,7 @@ static int ac_qr_encode(const char *text, ac_qr_t *out) {
 
   int best_score = 1000000000;
   for (int mask = 0; mask < 8; mask++) {
-    uint8_t m[29][29];
+    uint8_t m[33][33];
     for (int i = 0; i < size; i++) {
       for (int j = 0; j < size; j++) {
         int inv = 0;
@@ -572,9 +576,10 @@ static int ac_qr_encode(const char *text, ac_qr_t *out) {
         m[i][j] = (uint8_t)(base[i][j] ^ inv);
       }
     }
-    int r0 = mask << 10;
+    int data5 = (ecc_bits << 3) | mask;
+    int r0 = data5 << 10;
     for (int i = 14; i >= 10; i--) { if ((r0 >> i) & 1) r0 ^= 0x537 << (i - 10); }
-    int fmt = ((mask << 10) | r0) ^ 0x5412;
+    int fmt = ((data5 << 10) | r0) ^ 0x5412;
     for (int i = 0; i < 6; i++) m[i][8] = (uint8_t)((fmt >> i) & 1);
     m[7][8] = (uint8_t)((fmt >> 6) & 1);
     m[8][8] = (uint8_t)((fmt >> 7) & 1);
