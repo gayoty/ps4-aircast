@@ -254,11 +254,11 @@ int aircast_quality_capture_height(uint32_t tier) {
 
 uint32_t aircast_quality_bitrate(uint32_t tier) {
   switch (tier) {
-    case 720u: return 10000u;
-    case 1080u: return 12000u;
-    case 1440u: return 14000u;
+    case 720u: return 6000u;
+    case 1080u: return 9000u;
+    case 1440u: return 12000u;
     case 2160u: return AIRCAST_MAX_BITRATE_KBPS;
-    default: return 10000u;
+    default: return 6000u;
   }
 }
 
@@ -266,11 +266,11 @@ uint32_t aircast_quality_load(void) {
   pthread_mutex_lock(&g_q_lock);
   if (!g_q_loaded) {
     g_q_loaded = 1;
-    /* One-time v01.07 migration: restore proven FW 9.00 720p60 @ 10Mbps default so video starts immediately. */
-    int mfd = open("/data/ps4aircast/v0107_q_default", O_RDONLY);
+    /* One-time v01.11 migration: enforce proven 720p60 @ 6 Mbps default for rock-solid LAN & Cloud streaming. */
+    int mfd = open("/data/ps4aircast/v0111_q720_default", O_RDONLY);
     if (mfd < 0) {
       mkdir(AIRCAST_DATA_DIR, 0755);
-      int cfd = open("/data/ps4aircast/v0107_q_default", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+      int cfd = open("/data/ps4aircast/v0111_q720_default", O_WRONLY | O_CREAT | O_TRUNC, 0644);
       if (cfd >= 0) close(cfd);
       unlink(AIRCAST_QUALITY_TRY);
       g_q_current = AIRCAST_DEFAULT_QUALITY;

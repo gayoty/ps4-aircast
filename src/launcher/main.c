@@ -37,7 +37,7 @@ extern int sysctl(const int *, unsigned int, void *, size_t *, const void *, siz
 #include "aircast_plugins_ini.h"
 
 #ifndef AIRCAST_VERSION
-#define AIRCAST_VERSION "01.10"
+#define AIRCAST_VERSION "01.11"
 #endif
 
 #define AC_CLOUD_WEB_URL "https://ps4-aircast-production.up.railway.app"
@@ -683,8 +683,8 @@ static int poll_once(uint16_t port, ac_state_t *st) {
   st->width = (int)j_num(resp, "width", 1280);
   st->height = (int)j_num(resp, "height", 720);
   st->fps = (int)j_num(resp, "fps", 60);
-  st->target_kbps = (uint32_t)j_num(resp, "target_kbps", 12000);
-  st->quality = (uint32_t)j_num(resp, "quality", 1080);
+  st->target_kbps = (uint32_t)j_num(resp, "target_kbps", 6000);
+  st->quality = (uint32_t)j_num(resp, "quality", 720);
   st->quality_fallback = j_bool(resp, "quality_fallback", 0);
   st->live_kbps = j_num(resp, "live_kbps", 0.0);
   st->clients = (int)j_num(resp, "clients", 0);

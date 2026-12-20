@@ -4,7 +4,7 @@
 #   1. ps4aircast-daemon.elf  (PS4 hardware VCE capture + MSE + MPEG-TS + Apple HLS + Audio + RTMP)
 #   2. ps4aircast_audio_tap.prx (GoldHEN game audio tap + L1+R1+Touchpad in-game overlay)
 #   3. eboot.bin              (PS4 1080p Arabic/English TV UI with live scannable QR code)
-#   4. PS4AirCast-v01.10.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
+#   4. PS4AirCast-v01.11.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
 set -euo pipefail
 
 ROOT="/home/antigravity/ps4-aircast"
@@ -17,7 +17,7 @@ export GOLDHEN_SDK="/home/antigravity/ps4-sdk/GoldHEN_Plugins_SDK"
 export VO_AACENC_DIR="/home/antigravity/ps4-sdk/vo-aacenc"
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
-VERSION="01.10"
+VERSION="01.11"
 APP_VER="$VERSION"
 TITLE_ID="ACST00001"
 CONTENT_ID="IV0000-${TITLE_ID}_00-PS4AIRCAST000000"
@@ -101,10 +101,11 @@ python3 - "$TMP_STAGE/payload/src/common/http/server.h" \
           "$TMP_STAGE/payload/src/platform/ps4/capture/remote.c" \
           "$TMP_STAGE/payload/src/platform/ps4/main.c" \
           "$TMP_STAGE/payload/src/aircast/rtmp_bridge.c" \
+          "$TMP_STAGE/payload/src/aircast/rtmp_client.c" \
           "$VERSION" \
           "$VO_AACENC_DIR" << 'PY'
 import os, sys
-(srv_h_p, srv_c_p, bld_p, kw_p, lay_p, rem_h_p, rem_c_p, main_p, rtmp_p, ver, vo_dir) = sys.argv[1:12]
+(srv_h_p, srv_c_p, bld_p, kw_p, lay_p, rem_h_p, rem_c_p, main_p, rtmp_p, rtmp_cli_p, ver, vo_dir) = sys.argv[1:13]
 
 # 1. Default port -> 8580 in server.h
 sh = open(srv_h_p, "r", encoding="utf-8").read()
@@ -112,8 +113,10 @@ assert "#define PBS_HTTP_DEFAULT_PORT 7520" in sh
 sh = sh.replace("#define PBS_HTTP_DEFAULT_PORT 7520", "#define PBS_HTTP_DEFAULT_PORT 8580", 1)
 open(srv_h_p, "w", encoding="utf-8").write(sh)
 
-# 2. Rebrand RTMP bridge paths & notifications to PS4 AirCast + Railway Cloud default + infinite auto-reconnect
+# 2. Rebrand RTMP bridge paths & notifications to PS4 AirCast + Railway Cloud default + larger ring + infinite auto-reconnect
 rb = open(rtmp_p, "r", encoding="utf-8").read()
+assert "#define RTMP_RING_SLOTS 32" in rb
+rb = rb.replace("#define RTMP_RING_SLOTS 32", "#define RTMP_RING_SLOTS 128", 1)
 rb = rb.replace('"/data/orbiscast"', '"/data/ps4aircast"')
 rb = rb.replace('"/data/orbiscast/rtmp.cfg"', '"/data/ps4aircast/rtmp.cfg"')
 rb = rb.replace('"/data/orbiscast/streaming"', '"/data/ps4aircast/rtmp_streaming"')
@@ -208,6 +211,12 @@ rb = rb.replace(
     1,
 )
 open(rtmp_p, "w", encoding="utf-8").write(rb)
+
+# 2b. Raise RTMP handshake/command response drain timeout (150ms -> 450ms) for Saudi -> Railway RTT
+rc_src = open(rtmp_cli_p, "r", encoding="utf-8").read()
+assert ".tv_usec = 150000" in rc_src
+rc_src = rc_src.replace(".tv_usec = 150000", ".tv_usec = 450000", 1)
+open(rtmp_cli_p, "w", encoding="utf-8").write(rc_src)
 
 # 3. FW 9.00 verified SDK copyin fallback in kernel_write.c
 kw = open(kw_p, "r", encoding="utf-8").read()
@@ -996,9 +1005,6 @@ m = m.replace(m_inc, m_inc + """
 #include "aircast/rtmp_bridge.h"
 
 static volatile sig_atomic_t ac_shutdown_requested = 0;
-static int ac_saw_shellui = 0;
-static int ac_shellui_missing = 0;
-static int ac_rp_missing = 0;
 
 static void ac_boot_stage(const char *stage) {
   if (!stage) return;
@@ -1090,24 +1096,8 @@ static void ac_install_signals(void) {
   sigaction(SIGABRT, &ca, NULL);
 }
 static int ac_check_shutdown(FILE *log) {
-  if (ac_shutdown_requested) return 1;
-  if (pbs_find_pid("SceRemotePlay") <= 0) {
-    if (++ac_rp_missing >= 3) {
-      fprintf(log, "SceRemotePlay exited; shutting down PS4 AirCast cleanly\\n");
-      ac_shutdown_requested = 1;
-      return 1;
-    }
-  } else ac_rp_missing = 0;
-  if (ac_saw_shellui) {
-    if (pbs_find_pid("SceShellUI") <= 0) {
-      if (++ac_shellui_missing >= 2) {
-        fprintf(log, "SceShellUI exited (reboot/shutdown); releasing Avcap\\n");
-        ac_shutdown_requested = 1;
-        return 1;
-      }
-    } else ac_shellui_missing = 0;
-  }
-  return 0;
+  (void)log;
+  return ac_shutdown_requested ? 1 : 0;
 }
 """, 1)
 
@@ -1117,7 +1107,7 @@ m = m.replace(m_entry, '  ac_boot_stage("01_main_enter");\n' + m_entry, 1)
 
 m_start = '  fprintf(log, "PBS PS4 startup argc=%d argv=%p\\n", argc, (void *)argv);'
 assert m_start in m
-m = m.replace(m_start, m_start + '\n  ac_install_signals();\n  ac_saw_shellui = (pbs_find_pid("SceShellUI") > 0);\n  uint32_t ac_quality = aircast_quality_load();\n  int ac_q_ok_done = 1;\n  uint32_t ac_bitrate_kbps = aircast_bitrate_load();\n  int ac_intentional_reopen = 0;\n  int ac_1080_retried = 0;\n  int ac_plugin_auto = aircast_plugin_ensure_auto();\n  fprintf(log, "Root audio plugin ensure_auto -> %d (enabled=%d)\\n", ac_plugin_auto, aircast_plugin_is_enabled());\n  { char st[64]; snprintf(st, sizeof(st), "01_startup fw=%08x br=%u q=%u", kernel_get_fw_version(), (unsigned)ac_bitrate_kbps, (unsigned)ac_quality); ac_boot_stage(st); }', 1)
+m = m.replace(m_start, m_start + '\n  ac_install_signals();\n  uint32_t ac_quality = aircast_quality_load();\n  int ac_q_ok_done = 1;\n  uint32_t ac_bitrate_kbps = aircast_bitrate_load();\n  int ac_intentional_reopen = 0;\n  int ac_1080_retried = 0;\n  int ac_plugin_auto = aircast_plugin_ensure_auto();\n  fprintf(log, "Root audio plugin ensure_auto -> %d (enabled=%d)\\n", ac_plugin_auto, aircast_plugin_is_enabled());\n  { char st[64]; snprintf(st, sizeof(st), "01_startup fw=%08x br=%u q=%u", kernel_get_fw_version(), (unsigned)ac_bitrate_kbps, (unsigned)ac_quality); ac_boot_stage(st); }', 1)
 
 m_fw_fail = """  if (!firmware) {
     fprintf(log, "PS4 kernel layout unavailable or unsupported; no capture or kernel patches attempted\\n");"""
@@ -1229,14 +1219,14 @@ zf_anchor = '      if (milliseconds() - last_frame > 8000) {'
 assert zf_anchor in m
 m = m.replace(
     zf_anchor,
-    """      if (count == 0 && (height > 720 || ac_bitrate_kbps > 10000u) && milliseconds() - began > 4000) {
-        fprintf(log, "Zero frames in 4s at %dp/%u kbps; falling back to proven 720p60 10Mbps\\n",
+    """      if (count == 0 && (height > 720 || ac_bitrate_kbps > 6000u) && milliseconds() - began > 4000) {
+        fprintf(log, "Zero frames in 4s at %dp/%u kbps; falling back to proven 720p60 6Mbps\\n",
                 height, (unsigned)ac_bitrate_kbps);
         aircast_quality_open_failed();
         ac_quality = 720u;
         height = 720;
         width = 1280;
-        ac_bitrate_kbps = 10000u;
+        ac_bitrate_kbps = 6000u;
         ac_intentional_reopen = 1;
         needs_restart = 1;
         break;
