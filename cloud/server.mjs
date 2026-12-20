@@ -175,6 +175,8 @@ function proxyHls(req, res, subpath) {
         headers['content-type'] = 'application/vnd.apple.mpegurl';
       } else if (cleanFile.endsWith('.ts') && !headers['content-type']) {
         headers['content-type'] = 'video/mp2t';
+      } else if ((cleanFile.endsWith('.mp4') || cleanFile.endsWith('.m4s')) && !headers['content-type']) {
+        headers['content-type'] = 'video/mp4';
       }
       res.writeHead(proxyRes.statusCode || 502, headers);
       proxyRes.pipe(res);
@@ -191,6 +193,19 @@ function proxyHls(req, res, subpath) {
   });
   req.on('close', () => proxyReq.destroy());
   proxyReq.end();
+}
+
+function readMtxLogTail() {
+  try {
+    const raw = fs.readFileSync('/tmp/mtx.log', 'utf8');
+    const lines = raw.trim().split(/\r?\n/);
+    if (lines.length > 500) {
+      fs.writeFileSync('/tmp/mtx.log', lines.slice(-100).join('\n') + '\n');
+    }
+    return lines.slice(-15);
+  } catch {
+    return [];
+  }
 }
 
 const requestHandler = async (req, res) => {
@@ -230,6 +245,7 @@ const requestHandler = async (req, res) => {
       hlsMedia: hlsChk.media,
       tracks: st.tracks,
       bytesReceived: st.bytesReceived,
+      mtxLog: readMtxLogTail(),
     });
     return;
   }

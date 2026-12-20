@@ -22,7 +22,7 @@ rtmpEncryption: "no"
 hls: true
 hlsAddress: 127.0.0.1:8888
 hlsAlwaysRemux: true
-hlsVariant: mpegts
+hlsVariant: fmp4
 hlsSegmentCount: 5
 hlsSegmentDuration: 1s
 
@@ -31,10 +31,14 @@ paths:
     source: publisher
 EOF
 
-echo "[PS4 AirCast Cloud] Starting MediaMTX supervisor (RTMP :${RTMP_PORT} direct -> MPEG-TS HLS 127.0.0.1:8888, path=live/${STREAM_KEY})..."
+: > /tmp/mtx.log
+echo "[PS4 AirCast Cloud] Starting MediaMTX supervisor (RTMP :${RTMP_PORT} direct -> fMP4 HLS 127.0.0.1:8888, path=live/${STREAM_KEY})..."
 (
   while true; do
-    /usr/local/bin/mediamtx /tmp/mediamtx.yml || true
+    /usr/local/bin/mediamtx /tmp/mediamtx.yml 2>&1 | while IFS= read -r line; do
+      printf '%s\n' "$line"
+      printf '%s\n' "$line" >> /tmp/mtx.log
+    done || true
     echo "[PS4 AirCast Cloud] MediaMTX exited; restarting in 2s..."
     sleep 2
   done
