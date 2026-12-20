@@ -4,7 +4,7 @@
 #   1. ps4aircast-daemon.elf  (PS4 hardware VCE capture + MSE + MPEG-TS + Apple HLS + Audio + RTMP)
 #   2. ps4aircast_audio_tap.prx (GoldHEN game audio tap + L1+R1+Touchpad in-game overlay)
 #   3. eboot.bin              (PS4 1080p Arabic/English TV UI with live scannable QR code)
-#   4. PS4AirCast-v01.12.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
+#   4. PS4AirCast-v01.13.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
 set -euo pipefail
 
 ROOT="/home/antigravity/ps4-aircast"
@@ -17,7 +17,7 @@ export GOLDHEN_SDK="/home/antigravity/ps4-sdk/GoldHEN_Plugins_SDK"
 export VO_AACENC_DIR="/home/antigravity/ps4-sdk/vo-aacenc"
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
-VERSION="01.12"
+VERSION="01.13"
 APP_VER="$VERSION"
 TITLE_ID="ACST00001"
 CONTENT_ID="IV0000-${TITLE_ID}_00-PS4AIRCAST000000"
@@ -476,7 +476,21 @@ rc_src = rc_src.replace(rc_hs_anchor, rc_hs_upgraded, 1)
 assert "  ctx->connected = 1;\n  return 0;" in rc_src
 rc_src = rc_src.replace(
     "  ctx->connected = 1;\n  return 0;",
-    '  ac_rtmp_set_diag("ok");\n  ctx->connected = 1;\n  return 0;',
+    """  if (audio_rate > 0) {
+    uint8_t aseq[4];
+    size_t aseq_len = ps4_flv_build_aac_seq_header(audio_rate, audio_channels, aseq, sizeof(aseq));
+    if (aseq_len > 0) {
+      if (rtmp_send_chunked(ctx->fd, 5, 8, 1, 0, aseq, aseq_len) != 0) {
+        ac_rtmp_set_diag("aac_hdr_err");
+        ps4_rtmp_close(ctx);
+        return -1;
+      }
+      ctx->audio_header_sent = 1;
+    }
+  }
+  ac_rtmp_set_diag("ok");
+  ctx->connected = 1;
+  return 0;""",
     1,
 )
 assert "  if (rtmp_handshake(ctx->fd) != 0) {" in rc_src
