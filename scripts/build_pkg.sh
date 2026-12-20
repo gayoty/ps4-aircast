@@ -4,7 +4,7 @@
 #   1. ps4aircast-daemon.elf  (PS4 hardware VCE capture + MSE + MPEG-TS + Apple HLS + Audio + RTMP)
 #   2. ps4aircast_audio_tap.prx (GoldHEN game audio tap + L1+R1+Touchpad in-game overlay)
 #   3. eboot.bin              (PS4 1080p Arabic/English TV UI with live scannable QR code)
-#   4. PS4AirCast-v01.11.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
+#   4. PS4AirCast-v01.12.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
 set -euo pipefail
 
 ROOT="/home/antigravity/ps4-aircast"
@@ -17,7 +17,7 @@ export GOLDHEN_SDK="/home/antigravity/ps4-sdk/GoldHEN_Plugins_SDK"
 export VO_AACENC_DIR="/home/antigravity/ps4-sdk/vo-aacenc"
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
-VERSION="01.11"
+VERSION="01.12"
 APP_VER="$VERSION"
 TITLE_ID="ACST00001"
 CONTENT_ID="IV0000-${TITLE_ID}_00-PS4AIRCAST000000"
@@ -212,10 +212,279 @@ rb = rb.replace(
 )
 open(rtmp_p, "w", encoding="utf-8").write(rb)
 
-# 2b. Raise RTMP handshake/command response drain timeout (150ms -> 450ms) for Saudi -> Railway RTT
+# 2b. Upgrade rtmp_client.c: pure-POSIX UDP DNS (1.1.1.1/8.8.8.8/9.9.9.9 + getaddrinfo fallback),
+#     multi-IP 8s connect, 450ms drain timeout, and live connect stage diagnostics (ps4_rtmp_last_diag).
 rc_src = open(rtmp_cli_p, "r", encoding="utf-8").read()
 assert ".tv_usec = 150000" in rc_src
 rc_src = rc_src.replace(".tv_usec = 150000", ".tv_usec = 450000", 1)
+
+rc_hs_anchor = """static int rtmp_handshake(int fd) {
+  uint8_t c0c1[1 + 1536];
+  uint8_t s0s1s2[1 + 1536 + 1536];
+  memset(c0c1, 0, sizeof(c0c1));
+  c0c1[0] = 0x03;
+  for (size_t i = 9; i < sizeof(c0c1); i++) {
+    c0c1[i] = (uint8_t)((i * 73 + 19) & 0xff);
+  }
+  if (send_all(fd, c0c1, sizeof(c0c1)) != 0) {
+    return -1;
+  }
+  if (recv_all(fd, s0s1s2, sizeof(s0s1s2)) != 0) {
+    return -1;
+  }
+  if (s0s1s2[0] != 0x03) {
+    return -1;
+  }
+  if (send_all(fd, s0s1s2 + 1, 1536) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
+static int tcp_connect_host(const char *host, uint16_t port) {
+  char port_str[16];
+  snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
+  struct addrinfo hints;
+  struct addrinfo *res = NULL;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
+    return -1;
+  }
+  int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+  if (fd < 0) {
+    freeaddrinfo(res);
+    return -1;
+  }
+  struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+  int one = 1;
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
+    close(fd);
+    freeaddrinfo(res);
+    return -1;
+  }
+  freeaddrinfo(res);
+  return fd;
+}"""
+assert rc_hs_anchor in rc_src
+
+rc_hs_upgraded = """static char g_rtmp_diag[48] = "init";
+static uint16_t g_dns_txid = 0x4143u;
+
+static void ac_rtmp_set_diag(const char *msg) {
+  if (!msg) return;
+  size_t i = 0;
+  for (; msg[i] && i + 1 < sizeof(g_rtmp_diag); i++) g_rtmp_diag[i] = msg[i];
+  g_rtmp_diag[i] = '\\0';
+}
+
+void ps4_rtmp_last_diag(char *out, size_t cap) {
+  if (!out || cap == 0) return;
+  size_t i = 0;
+  for (; g_rtmp_diag[i] && i + 1 < cap; i++) out[i] = g_rtmp_diag[i];
+  out[i] = '\\0';
+}
+
+static size_t ac_dns_skip_name(const uint8_t *buf, size_t len, size_t pos) {
+  int steps = 0;
+  while (pos < len && steps++ < 64) {
+    uint8_t b = buf[pos];
+    if (b == 0) return pos + 1;
+    if ((b & 0xc0u) == 0xc0u) return (pos + 2 <= len) ? pos + 2 : len + 1;
+    if (b > 63u || pos + 1u + b > len) return len + 1;
+    pos += 1u + b;
+  }
+  return len + 1;
+}
+
+static int ac_dns_query_server(const char *dns_ip, const char *host, uint32_t *ips, int max_ips) {
+  uint8_t q[320];
+  memset(q, 0, sizeof(q));
+  uint16_t txid = ++g_dns_txid;
+  q[0] = (uint8_t)(txid >> 8);
+  q[1] = (uint8_t)(txid & 0xffu);
+  q[2] = 0x01; /* RD = 1 */
+  q[5] = 0x01; /* QDCOUNT = 1 */
+
+  size_t pos = 12;
+  const char *p = host;
+  while (*p) {
+    const char *dot = strchr(p, '.');
+    size_t lab = dot ? (size_t)(dot - p) : strlen(p);
+    if (lab == 0 || lab > 63u || pos + 1u + lab + 5u > sizeof(q)) return 0;
+    q[pos++] = (uint8_t)lab;
+    memcpy(q + pos, p, lab);
+    pos += lab;
+    if (!dot) break;
+    p = dot + 1;
+  }
+  q[pos++] = 0x00;
+  q[pos++] = 0x00; q[pos++] = 0x01; /* QTYPE = A */
+  q[pos++] = 0x00; q[pos++] = 0x01; /* QCLASS = IN */
+
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return 0;
+  struct timeval tv = {.tv_sec = 1, .tv_usec = 800000};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+  struct sockaddr_in dst;
+  memset(&dst, 0, sizeof(dst));
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(53);
+  if (inet_pton(AF_INET, dns_ip, &dst.sin_addr) != 1 ||
+      connect(fd, (struct sockaddr *)&dst, sizeof(dst)) != 0) {
+    close(fd);
+    return 0;
+  }
+
+  int found = 0;
+  for (int attempt = 0; attempt < 2 && found == 0; attempt++) {
+    if (send(fd, q, pos, 0) != (ssize_t)pos) continue;
+    uint8_t resp[512];
+    ssize_t rn = recv(fd, resp, sizeof(resp), 0);
+    if (rn < 12) continue;
+    size_t rlen = (size_t)rn;
+    if (resp[0] != q[0] || resp[1] != q[1]) continue;
+    if ((resp[2] & 0x80u) == 0 || (resp[3] & 0x0fu) != 0) continue;
+    uint16_t qd = (uint16_t)((resp[4] << 8) | resp[5]);
+    uint16_t an = (uint16_t)((resp[6] << 8) | resp[7]);
+    size_t off = 12;
+    for (uint16_t i = 0; i < qd && off <= rlen; i++) {
+      off = ac_dns_skip_name(resp, rlen, off);
+      if (off + 4 <= rlen) off += 4;
+      else off = rlen + 1;
+    }
+    for (uint16_t i = 0; i < an && off <= rlen && found < max_ips; i++) {
+      off = ac_dns_skip_name(resp, rlen, off);
+      if (off + 10 > rlen) break;
+      uint16_t rtype = (uint16_t)((resp[off] << 8) | resp[off + 1]);
+      uint16_t rclass = (uint16_t)((resp[off + 2] << 8) | resp[off + 3]);
+      uint16_t rdlen = (uint16_t)((resp[off + 8] << 8) | resp[off + 9]);
+      off += 10;
+      if (off + rdlen > rlen) break;
+      if (rtype == 1u && rclass == 1u && rdlen == 4u) {
+        uint32_t ip4 = 0;
+        memcpy(&ip4, resp + off, 4);
+        if (ip4 != 0) ips[found++] = ip4;
+      }
+      off += rdlen;
+    }
+  }
+  close(fd);
+  return found;
+}
+
+static int ac_resolve_ipv4_multi(const char *host, uint16_t port, uint32_t *ips, int max_ips) {
+  struct in_addr direct;
+  if (inet_pton(AF_INET, host, &direct) == 1) {
+    ips[0] = direct.s_addr;
+    return 1;
+  }
+  static const char *const resolvers[] = {"1.1.1.1", "8.8.8.8", "9.9.9.9"};
+  for (size_t i = 0; i < sizeof(resolvers) / sizeof(resolvers[0]); i++) {
+    int n = ac_dns_query_server(resolvers[i], host, ips, max_ips);
+    if (n > 0) return n;
+  }
+  char port_str[16];
+  snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
+  struct addrinfo hints;
+  struct addrinfo *res = NULL;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  int found = 0;
+  if (getaddrinfo(host, port_str, &hints, &res) == 0 && res) {
+    for (struct addrinfo *it = res; it && found < max_ips; it = it->ai_next) {
+      if (it->ai_family == AF_INET && it->ai_addr && it->ai_addrlen >= sizeof(struct sockaddr_in)) {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)it->ai_addr;
+        ips[found++] = sin->sin_addr.s_addr;
+      }
+    }
+    freeaddrinfo(res);
+  }
+  return found;
+}
+
+static int rtmp_handshake(int fd) {
+  uint8_t c0c1[1 + 1536];
+  uint8_t s0s1s2[1 + 1536 + 1536];
+  memset(c0c1, 0, sizeof(c0c1));
+  c0c1[0] = 0x03;
+  for (size_t i = 9; i < sizeof(c0c1); i++) {
+    c0c1[i] = (uint8_t)((i * 73 + 19) & 0xff);
+  }
+  ac_rtmp_set_diag("hs_tx");
+  if (send_all(fd, c0c1, sizeof(c0c1)) != 0) {
+    char d[48]; snprintf(d, sizeof(d), "hs_tx:%d", errno); ac_rtmp_set_diag(d);
+    return -1;
+  }
+  ac_rtmp_set_diag("hs_rx");
+  if (recv_all(fd, s0s1s2, sizeof(s0s1s2)) != 0) {
+    char d[48]; snprintf(d, sizeof(d), "hs_rx:%d", errno); ac_rtmp_set_diag(d);
+    return -1;
+  }
+  if (s0s1s2[0] != 0x03) {
+    char d[48]; snprintf(d, sizeof(d), "hs_s0:%u", (unsigned)s0s1s2[0]); ac_rtmp_set_diag(d);
+    return -1;
+  }
+  if (send_all(fd, s0s1s2 + 1, 1536) != 0) {
+    char d[48]; snprintf(d, sizeof(d), "hs_c2:%d", errno); ac_rtmp_set_diag(d);
+    return -1;
+  }
+  return 0;
+}
+
+static int tcp_connect_host(const char *host, uint16_t port) {
+  ac_rtmp_set_diag("dns...");
+  uint32_t ips[4] = {0};
+  int n_ips = ac_resolve_ipv4_multi(host, port, ips, 4);
+  if (n_ips <= 0) {
+    char d[48]; snprintf(d, sizeof(d), "dns_err:%d", errno); ac_rtmp_set_diag(d);
+    return -1;
+  }
+  int last_err = 0;
+  for (int i = 0; i < n_ips; i++) {
+    ac_rtmp_set_diag("tcp...");
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { last_err = errno; continue; }
+    struct timeval tv = {.tv_sec = 8, .tv_usec = 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    int one = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons(port);
+    sin.sin_addr.s_addr = ips[i];
+    if (connect(fd, (struct sockaddr *)&sin, sizeof(sin)) == 0) {
+      return fd;
+    }
+    last_err = errno;
+    close(fd);
+  }
+  char d[48]; snprintf(d, sizeof(d), "tcp_err:%d", last_err); ac_rtmp_set_diag(d);
+  return -1;
+}"""
+
+rc_src = rc_src.replace(rc_hs_anchor, rc_hs_upgraded, 1)
+assert "  ctx->connected = 1;\n  return 0;" in rc_src
+rc_src = rc_src.replace(
+    "  ctx->connected = 1;\n  return 0;",
+    '  ac_rtmp_set_diag("ok");\n  ctx->connected = 1;\n  return 0;',
+    1,
+)
+assert "  if (rtmp_handshake(ctx->fd) != 0) {" in rc_src
+rc_src = rc_src.replace(
+    "  if (rtmp_handshake(ctx->fd) != 0) {\n    ps4_rtmp_close(ctx);\n    return -1;\n  }",
+    '  if (rtmp_handshake(ctx->fd) != 0) {\n    ps4_rtmp_close(ctx);\n    return -1;\n  }\n  ac_rtmp_set_diag("pub...");',
+    1,
+)
 open(rtmp_cli_p, "w", encoding="utf-8").write(rc_src)
 
 # 3. FW 9.00 verified SDK copyin fallback in kernel_write.c
@@ -481,14 +750,18 @@ static void ac_serve_status(int fd) {
     }
   }
 
-  char body[1792];
+  extern void ps4_rtmp_last_diag(char *out, size_t cap);
+  char rdiag[48] = "";
+  ps4_rtmp_last_diag(rdiag, sizeof(rdiag));
+
+  char body[1920];
   int n = snprintf(body, sizeof(body),
                    "{\\"aircast\\":true,\\"version\\":\\"" AIRCAST_VERSION "\\",\\"lan_ip\\":\\"%s\\","
                    "\\"port\\":%d,\\"alt_port\\":%d,\\"all_ips\\":\\"%s\\",\\"is_pro\\":%s,\\"fw\\":\\"%s\\",\\"width\\":%d,\\"height\\":%d,\\"fps\\":%d,"
                    "\\"target_kbps\\":%u,\\"quality\\":%u,\\"quality_fallback\\":%s,\\"live_kbps\\":%.1f,\\"clients\\":%d,\\"ts_clients\\":%d,"
                    "\\"hls_ready\\":%s,\\"hls_seq\\":%llu,\\"audio_live\\":%s,\\"audio_plugin_enabled\\":%s,\\"audio_packets\\":%llu,\\"plugin_log\\":\\"%s\\","
                    "\\"recording\\":%s,\\"recording_seconds\\":%.1f,\\"standby\\":%s,"
-                   "\\"rtmp_active\\":%s,\\"rtmp_connected\\":%s,\\"rtmp_configured\\":%s,\\"frames\\":%llu,\\"http_hits\\":%llu,\\"uptime_s\\":%llu}",
+                   "\\"rtmp_active\\":%s,\\"rtmp_connected\\":%s,\\"rtmp_configured\\":%s,\\"rtmp_diag\\":\\"%s\\",\\"frames\\":%llu,\\"http_hits\\":%llu,\\"uptime_s\\":%llu}",
                    lan_ip, port, (int)ac_alt_port, all_ips, aircast_console_is_pro() ? "true" : "false", fw_str, w, h, f,
                    (unsigned)aircast_bitrate_current(), (unsigned)aircast_quality_current(),
                    aircast_quality_fell_back() ? "true" : "false", live_kbps, clients, ts_clients,
@@ -496,7 +769,7 @@ static void ac_serve_status(int fd) {
                    aud_live ? "true" : "false", aud_plug ? "true" : "false", (unsigned long long)aud_pkts, plog,
                    rec ? "true" : "false", rec_sec, standby ? "true" : "false",
                    rtmp_active ? "true" : "false", rtmp_conn ? "true" : "false",
-                   rtmp_cfg ? "true" : "false", (unsigned long long)frames, (unsigned long long)ext_hits, (unsigned long long)uptime_s);
+                   rtmp_cfg ? "true" : "false", rdiag, (unsigned long long)frames, (unsigned long long)ext_hits, (unsigned long long)uptime_s);
   if (n > 0 && (size_t)n < sizeof(body)) reply(fd, "application/json", body, (size_t)n);
 }
 

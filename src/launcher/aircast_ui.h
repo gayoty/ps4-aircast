@@ -40,6 +40,7 @@ typedef struct {
   int rtmp_active;
   int rtmp_connected;
   int rtmp_configured;
+  char rtmp_diag[48];
   uint64_t uptime_s;
   char lan_ip[64];
   char all_ips[192];
@@ -349,7 +350,8 @@ static void ac_render_frame(uint32_t *fb, const uint32_t *bg, const ac_fonts_t *
       snprintf(c1, sizeof(c1), "Cloud: LIVE (Railway)");
       c1_col = ac_argb(255, 110, 242, 165);
     } else if (st->rtmp_active) {
-      snprintf(c1, sizeof(c1), "Cloud: Connecting...");
+      if (st->rtmp_diag[0]) snprintf(c1, sizeof(c1), "Cloud: %.28s", st->rtmp_diag);
+      else snprintf(c1, sizeof(c1), "Cloud: Connecting...");
       c1_col = ac_argb(255, 255, 206, 92);
     } else {
       snprintf(c1, sizeof(c1), "Cloud: Offline");

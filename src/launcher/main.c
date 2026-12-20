@@ -37,7 +37,7 @@ extern int sysctl(const int *, unsigned int, void *, size_t *, const void *, siz
 #include "aircast_plugins_ini.h"
 
 #ifndef AIRCAST_VERSION
-#define AIRCAST_VERSION "01.11"
+#define AIRCAST_VERSION "01.12"
 #endif
 
 #define AC_CLOUD_WEB_URL "https://ps4-aircast-production.up.railway.app"
@@ -700,6 +700,7 @@ static int poll_once(uint16_t port, ac_state_t *st) {
   st->rtmp_active = j_bool(resp, "rtmp_active", 0);
   st->rtmp_connected = j_bool(resp, "rtmp_connected", 0);
   st->rtmp_configured = j_bool(resp, "rtmp_configured", 0);
+  j_str(resp, "rtmp_diag", st->rtmp_diag, sizeof(st->rtmp_diag));
   st->uptime_s = (uint64_t)j_num(resp, "uptime_s", 0);
   j_str(resp, "lan_ip", st->lan_ip, sizeof(st->lan_ip));
   j_str(resp, "all_ips", st->all_ips, sizeof(st->all_ips));
