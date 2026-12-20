@@ -249,6 +249,6 @@ const server = http.createServer(async (req, res) => {
   res.end('Not found');
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[PS4 AirCast Cloud] Listening on http://0.0.0.0:${PORT} (stream=live/${STREAM_KEY}, pin=${VIEW_PIN ? 'ON' : 'OFF'})`);
+server.listen(PORT, '::', () => {
+  console.log(`[PS4 AirCast Cloud] Listening dual-stack on [::]:${PORT} (stream=live/${STREAM_KEY}, pin=${VIEW_PIN ? 'ON' : 'OFF'})`);
 });
