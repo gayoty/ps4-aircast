@@ -24,10 +24,9 @@ rtmpEncryption: "no"
 hls: true
 hlsAddress: 127.0.0.1:8888
 hlsAlwaysRemux: true
-hlsVariant: lowLatency
-hlsSegmentCount: 7
+hlsVariant: mpegts
+hlsSegmentCount: 5
 hlsSegmentDuration: 1s
-hlsPartDuration: 200ms
 
 paths:
   "live/${STREAM_KEY}":

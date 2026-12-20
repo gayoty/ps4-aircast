@@ -304,13 +304,18 @@ tapPlay.onclick = () => {
 
 const canNativeHLS = Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
 const useHlsJs = Boolean(window.Hls && window.Hls.isSupported() && !canNativeHLS);
-document.getElementById('engine-pill').textContent = canNativeHLS ? 'Apple LL-HLS · AirPlay' : 'hls.js LL-HLS';
+document.getElementById('engine-pill').textContent = canNativeHLS ? 'Apple HLS · AirPlay' : 'hls.js HLS';
 
 let hls = null;
 let playerRunning = false;
+let playerStartedAt = 0;
+let retryTimer = null;
 
 function stopPlayer(){
   playerRunning = false;
+  playerStartedAt = 0;
+  clearTimeout(retryTimer);
+  retryTimer = null;
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   video.pause();
   video.removeAttribute('src');
@@ -318,13 +323,25 @@ function stopPlayer(){
   tapPlay.hidden = true;
 }
 
+function scheduleRestart(delayMs){
+  if (!wasLive || retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (wasLive && lastHlsReady) {
+      stopPlayer();
+      startPlayer();
+    }
+  }, delayMs || 1800);
+}
+
 function startPlayer(){
   if (playerRunning) return;
   playerRunning = true;
-  const src = '/hls/index.m3u8?t=' + Date.now();
+  playerStartedAt = Date.now();
+  const src = '/hls/index.m3u8';
   if (useHlsJs) {
     hls = new window.Hls({
-      lowLatencyMode: true,
+      lowLatencyMode: false,
       liveSyncDurationCount: 2,
       liveMaxLatencyDurationCount: 5,
       maxLiveSyncPlaybackRate: 1.25,
@@ -338,18 +355,42 @@ function startPlayer(){
     hls.on(window.Hls.Events.ERROR, (_, data) => {
       if (data && data.fatal) {
         stopPlayer();
+        scheduleRestart(1800);
       }
     });
   } else {
     video.src = src;
+    video.load();
     video.play().then(() => { tapPlay.hidden = true; }).catch(() => { tapPlay.hidden = false; });
   }
 }
 
+function onVideoFrameReady(){
+  if (video.videoWidth > 0) {
+    offOverlay.hidden = true;
+    document.getElementById('engine-pill').textContent =
+      (canNativeHLS ? 'Apple HLS · ' : 'hls.js · ') + video.videoWidth + '×' + video.videoHeight;
+  }
+}
+video.addEventListener('loadeddata', onVideoFrameReady);
+video.addEventListener('canplay', onVideoFrameReady);
+video.addEventListener('timeupdate', onVideoFrameReady);
+video.addEventListener('playing', () => {
+  tapPlay.hidden = true;
+  onVideoFrameReady();
+});
+video.addEventListener('error', () => {
+  if (playerRunning) {
+    stopPlayer();
+    scheduleRestart(1800);
+  }
+});
+
 document.getElementById('btn-live').onclick = () => {
-  if (video.buffered && video.buffered.length) {
+  if (video.buffered && video.buffered.length && video.videoWidth > 0) {
     video.currentTime = Math.max(0, video.buffered.end(video.buffered.length - 1) - 0.5);
-  } else if (playerRunning) {
+    video.play().catch(()=>{});
+  } else if (lastHlsReady) {
     stopPlayer();
     startPlayer();
   }
@@ -363,6 +404,7 @@ document.getElementById('btn-pin-ok').onclick = async () => {
 };
 
 let wasLive = false;
+let lastHlsReady = false;
 async function pollStatus(){
   try {
     const r = await fetch('/api/status', { cache:'no-store' });
@@ -374,28 +416,46 @@ async function pollStatus(){
       return;
     }
     pinModal.hidden = true;
-    document.body.dataset.live = s.live ? '1' : '0';
-    document.getElementById('live-txt').textContent = s.live ? T('live') : T('waiting');
-    document.getElementById('st-state').textContent = s.live ? T('live') : T('waiting');
+    const isLive = Boolean(s.live);
+    const hlsReady = Boolean(s.hlsReady);
+    lastHlsReady = hlsReady;
+
+    document.body.dataset.live = isLive ? '1' : '0';
+    document.getElementById('live-txt').textContent = isLive ? T('live') : T('waiting');
+    document.getElementById('st-state').textContent = isLive ? T('live') : T('waiting');
     document.getElementById('viewers-pill').textContent = '👁️ ' + (s.viewers || 1);
     document.getElementById('st-viewers').textContent = String(s.viewers || 1);
     document.getElementById('st-rate').textContent = ((s.liveKbps || 0) / 1000).toFixed(1) + ' Mbps';
     document.getElementById('audio-pill').textContent = s.hasAudio ? T('audioYes') : T('audioNo');
     document.getElementById('tracks-note').textContent = s.tracks && s.tracks.length ? ('Tracks: ' + s.tracks.join(' + ')) : '';
 
-    offOverlay.hidden = Boolean(s.live);
-    if (s.live && !playerRunning) {
+    if (isLive && !hlsReady) {
+      offOverlay.hidden = false;
+      document.getElementById('off-title').textContent = lang === 'ar'
+        ? 'تم الاتصال بالبلايستيشن — جاري تجهيز الصورة...'
+        : 'PS4 Connected — Preparing video...';
+    } else if (!isLive) {
+      offOverlay.hidden = false;
+      document.getElementById('off-title').textContent = T('offTitle');
+    } else if (video.videoWidth > 0) {
+      offOverlay.hidden = true;
+    }
+
+    if (isLive && hlsReady && !playerRunning) {
       startPlayer();
-    } else if (!s.live && wasLive) {
+    } else if (isLive && hlsReady && playerRunning && video.videoWidth === 0 && (Date.now() - playerStartedAt > 7000)) {
+      stopPlayer();
+      startPlayer();
+    } else if (!isLive && wasLive) {
       stopPlayer();
     }
-    wasLive = Boolean(s.live);
+    wasLive = isLive;
   } catch {}
 }
 
 applyLang();
 pollStatus();
-setInterval(pollStatus, 2500);
+setInterval(pollStatus, 2000);
 </script>
 </body>
 </html>
