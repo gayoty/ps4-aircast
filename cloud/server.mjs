@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PS4 AirCast Cloud Relay & Viewer Server (Zero-dependency Node 22)
 import http from 'node:http';
-import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,9 +8,6 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8080);
-const RTMP_PORT = Number(process.env.RTMP_PORT || 1935);
-const MTX_RTMP_HOST = process.env.MTX_RTMP_HOST || '127.0.0.1';
-const MTX_RTMP_PORT = Number(process.env.MTX_RTMP_PORT || 1936);
 const STREAM_KEY = (process.env.STREAM_KEY || 'ps4').replace(/[^a-zA-Z0-9_-]/g, '') || 'ps4';
 const VIEW_PIN = (process.env.VIEW_PIN || '').trim();
 const MTX_API = process.env.MTX_API || 'http://127.0.0.1:9997';
@@ -22,13 +18,6 @@ const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'index.html'))
 const PIN_TOKEN = VIEW_PIN
   ? crypto.createHmac('sha256', VIEW_PIN).update('ps4-aircast-cloud-v1').digest('hex').slice(0, 32)
   : '';
-
-const rtmpEvents = [];
-let rtmpConnSeq = 0;
-function recordRtmpEvent(ev) {
-  rtmpEvents.push({ ts: new Date().toISOString(), ...ev });
-  if (rtmpEvents.length > 25) rtmpEvents.shift();
-}
 
 // Track unique viewers active in the last 15 seconds
 const activeViewers = new Map();
@@ -225,7 +214,7 @@ const requestHandler = async (req, res) => {
   }
 
   if (pathname === '/healthz') {
-    sendJson(res, 200, { ok: true, service: 'ps4-aircast-cloud', port: PORT, rtmpPort: RTMP_PORT, streamPath: `live/${STREAM_KEY}` });
+    sendJson(res, 200, { ok: true, service: 'ps4-aircast-cloud', port: PORT, streamPath: `live/${STREAM_KEY}` });
     return;
   }
 
@@ -234,8 +223,6 @@ const requestHandler = async (req, res) => {
     sendJson(res, 200, {
       ok: true,
       uptimeSec: Math.round(process.uptime()),
-      rtmpPort: RTMP_PORT,
-      mtxRtmpPort: MTX_RTMP_PORT,
       live: st.live,
       hlsReady: hlsChk.ready,
       hlsStatus: hlsChk.status,
@@ -243,7 +230,6 @@ const requestHandler = async (req, res) => {
       hlsMedia: hlsChk.media,
       tracks: st.tracks,
       bytesReceived: st.bytesReceived,
-      rtmpEvents: rtmpEvents.slice(-15),
     });
     return;
   }
@@ -327,123 +313,6 @@ const requestHandler = async (req, res) => {
   res.end('Not found');
 };
 
-const PROXY_V2_SIG = Buffer.from([0x0d, 0x0a, 0x0d, 0x0a, 0x00, 0x0d, 0x0a, 0x51, 0x55, 0x49, 0x54, 0x0a]);
-
-function handleRtmpClient(client) {
-  const id = ++rtmpConnSeq;
-  const remote = `${client.remoteAddress || '?'}:${client.remotePort || 0}`;
-  const t0 = Date.now();
-  let upstream = null;
-  let bytesIn = 0;
-  let bytesOut = 0;
-  let firstHex = '';
-  let note = 'open';
-  let gotData = false;
-  let clientEnded = false;
-
-  client.setNoDelay(true);
-
-  const connectUpstream = (initialBuf) => {
-    upstream = net.createConnection({ host: MTX_RTMP_HOST, port: MTX_RTMP_PORT }, () => {
-      upstream.setNoDelay(true);
-      if (initialBuf && initialBuf.length > 0) {
-        upstream.write(initialBuf);
-      }
-      if (clientEnded) {
-        upstream.end();
-      } else {
-        client.on('data', (d) => {
-          bytesIn += d.length;
-        });
-        client.pipe(upstream);
-      }
-      upstream.pipe(client);
-    });
-    upstream.on('data', (d) => {
-      bytesOut += d.length;
-    });
-    upstream.on('error', (err) => {
-      note = `upstream_err:${err.code || err.message}`;
-      client.destroy();
-    });
-    upstream.on('close', () => {
-      client.end();
-    });
-  };
-
-  client.once('data', (buf) => {
-    gotData = true;
-    bytesIn += buf.length;
-    client.pause();
-
-    firstHex = buf.subarray(0, 48).toString('hex');
-    const ascii = buf
-      .subarray(0, 32)
-      .toString('ascii')
-      .replace(/[^\x20-\x7e]/g, '.');
-    console.log(`[RTMP-PROXY] #${id} from ${remote} chunk1 len=${buf.length} hex=${firstHex} ascii="${ascii}"`);
-
-    let forwardBuf = buf;
-    // Strip HAProxy PROXY protocol v2 header if Railway TCP proxy ever prepends one
-    if (buf.length >= 16 && buf.subarray(0, 12).equals(PROXY_V2_SIG)) {
-      const hdrLen = 16 + buf.readUInt16BE(14);
-      note = `stripped_proxy_v2(${hdrLen})`;
-      console.log(`[RTMP-PROXY] #${id} stripping PROXY v2 header (${hdrLen} bytes)`);
-      forwardBuf = buf.subarray(hdrLen);
-    } else if (buf.length >= 32 && buf[0] === 0x00) {
-      // Auto-recover if a leading 0x00 framing prefix precedes RTMP C0 (0x03)
-      let idx = 0;
-      while (idx < 16 && idx < buf.length && buf[idx] === 0x00) idx++;
-      if (idx > 0 && idx < buf.length && buf[idx] === 0x03) {
-        note = `stripped_leading_zeros(${idx})`;
-        console.log(`[RTMP-PROXY] #${id} stripping ${idx} leading 0x00 byte(s) before RTMP C0=0x03`);
-        forwardBuf = buf.subarray(idx);
-      } else {
-        note = `byte0=0x${buf[0].toString(16).padStart(2, '0')}`;
-      }
-    } else {
-      note = `byte0=0x${buf[0].toString(16).padStart(2, '0')}`;
-    }
-
-    connectUpstream(forwardBuf);
-  });
-
-  client.on('end', () => {
-    clientEnded = true;
-  });
-
-  client.on('error', (err) => {
-    note = `client_err:${err.code || err.message}`;
-    if (upstream) upstream.destroy();
-  });
-
-  client.on('close', () => {
-    const durMs = Date.now() - t0;
-    if (!gotData) note = 'eof_0bytes';
-    console.log(`[RTMP-PROXY] #${id} closed remote=${remote} in=${bytesIn}B out=${bytesOut}B dur=${durMs}ms note=${note}`);
-    recordRtmpEvent({ id, remote, bytesIn, bytesOut, durMs, note, firstHex: firstHex.slice(0, 64) });
-    if (upstream) upstream.destroy();
-  });
-}
-
-function bindRtmpProxy(port) {
-  const r4 = net.createServer(handleRtmpClient);
-  r4.on('error', (err) => console.error(`[RTMP-PROXY] IPv4 :${port} error:`, err.code || err.message));
-  r4.listen(port, '0.0.0.0', () => {
-    console.log(`[RTMP-PROXY] Listening IPv4 0.0.0.0:${port} -> ${MTX_RTMP_HOST}:${MTX_RTMP_PORT}`);
-  });
-
-  const r6 = net.createServer(handleRtmpClient);
-  r6.on('error', (err) => {
-    if (err.code !== 'EADDRINUSE' && err.code !== 'EAFNOSUPPORT') {
-      console.error(`[RTMP-PROXY] IPv6 :${port} error:`, err.code || err.message);
-    }
-  });
-  r6.listen({ port, host: '::', ipv6Only: true }, () => {
-    console.log(`[RTMP-PROXY] Listening IPv6 [::]:${port} -> ${MTX_RTMP_HOST}:${MTX_RTMP_PORT}`);
-  });
-}
-
 function bindPort(port) {
   const s4 = http.createServer(requestHandler);
   s4.on('error', (err) => console.error(`[PS4 AirCast Cloud] IPv4 :${port} error:`, err.code || err.message));
@@ -464,4 +333,3 @@ function bindPort(port) {
 
 bindPort(PORT);
 if (PORT !== 8080) bindPort(8080);
-bindRtmpProxy(RTMP_PORT);
