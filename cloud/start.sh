@@ -23,9 +23,9 @@ hls: true
 hlsAddress: 127.0.0.1:8888
 hlsAlwaysRemux: true
 hlsVariant: lowLatency
-hlsSegmentCount: 5
+hlsSegmentCount: 7
 hlsSegmentDuration: 1s
-hlsPartDuration: 250ms
+hlsPartDuration: 200ms
 
 paths:
   "live/${STREAM_KEY}":

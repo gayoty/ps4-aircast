@@ -152,9 +152,14 @@ function proxyHls(req, res, subpath) {
   proxyReq.end();
 }
 
-const server = http.createServer(async (req, res) => {
+const requestHandler = async (req, res) => {
   const host = req.headers.host || `localhost:${PORT}`;
-  const urlObj = new URL(req.url || '/', `http://${host}`);
+  let urlObj;
+  try {
+    urlObj = new URL(req.url || '/', `http://${host}`);
+  } catch {
+    urlObj = new URL('/', 'http://localhost');
+  }
   const pathname = urlObj.pathname;
 
   if (req.method === 'OPTIONS') {
@@ -168,7 +173,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/healthz') {
-    sendJson(res, 200, { ok: true, service: 'ps4-aircast-cloud', streamPath: `live/${STREAM_KEY}` });
+    sendJson(res, 200, { ok: true, service: 'ps4-aircast-cloud', port: PORT, streamPath: `live/${STREAM_KEY}` });
     return;
   }
 
@@ -247,8 +252,25 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Not found');
-});
+};
 
-server.listen(PORT, '::', () => {
-  console.log(`[PS4 AirCast Cloud] Listening dual-stack on [::]:${PORT} (stream=live/${STREAM_KEY}, pin=${VIEW_PIN ? 'ON' : 'OFF'})`);
-});
+function bindPort(port) {
+  const s4 = http.createServer(requestHandler);
+  s4.on('error', (err) => console.error(`[PS4 AirCast Cloud] IPv4 :${port} error:`, err.code || err.message));
+  s4.listen(port, '0.0.0.0', () => {
+    console.log(`[PS4 AirCast Cloud] Listening IPv4 on 0.0.0.0:${port} (stream=live/${STREAM_KEY}, pin=${VIEW_PIN ? 'ON' : 'OFF'})`);
+  });
+
+  const s6 = http.createServer(requestHandler);
+  s6.on('error', (err) => {
+    if (err.code !== 'EADDRINUSE' && err.code !== 'EAFNOSUPPORT') {
+      console.error(`[PS4 AirCast Cloud] IPv6 :${port} error:`, err.code || err.message);
+    }
+  });
+  s6.listen({ port, host: '::', ipv6Only: true }, () => {
+    console.log(`[PS4 AirCast Cloud] Listening IPv6 on [::]:${port}`);
+  });
+}
+
+bindPort(PORT);
+if (PORT !== 8080) bindPort(8080);
