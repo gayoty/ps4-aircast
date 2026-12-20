@@ -9,6 +9,6 @@ RUN chmod +x /app/cloud/start.sh
 
 ENV PORT=8080
 ENV STREAM_KEY=ps4
-EXPOSE 8080 1935
+EXPOSE 8080
 
 CMD ["/app/cloud/start.sh"]

@@ -32,21 +32,17 @@ paths:
     source: publisher
 EOF
 
-echo "[PS4 AirCast Cloud] Starting MediaMTX (RTMP :${RTMP_PORT} -> LL-HLS 127.0.0.1:8888, path=live/${STREAM_KEY})..."
-/usr/local/bin/mediamtx /tmp/mediamtx.yml &
-MTX_PID=$!
+echo "[PS4 AirCast Cloud] Starting MediaMTX supervisor (RTMP :${RTMP_PORT} -> LL-HLS 127.0.0.1:8888, path=live/${STREAM_KEY})..."
+(
+  while true; do
+    /usr/local/bin/mediamtx /tmp/mediamtx.yml || true
+    echo "[PS4 AirCast Cloud] MediaMTX exited; restarting in 2s..."
+    sleep 2
+  done
+) &
+SUP_PID=$!
+
+trap 'kill "$SUP_PID" 2>/dev/null || true; pkill -f mediamtx 2>/dev/null || true; exit 0' TERM INT
 
 echo "[PS4 AirCast Cloud] Starting Web Viewer on PORT=${PORT:-8080}..."
-node /app/cloud/server.mjs &
-NODE_PID=$!
-
-trap 'kill "$NODE_PID" "$MTX_PID" 2>/dev/null || true; exit 0' TERM INT
-
-while kill -0 "$MTX_PID" 2>/dev/null && kill -0 "$NODE_PID" 2>/dev/null; do
-  sleep 2
-done
-
-echo "[PS4 AirCast Cloud] A child process exited; shutting down container..."
-kill "$NODE_PID" "$MTX_PID" 2>/dev/null || true
-wait || true
-exit 1
+exec node /app/cloud/server.mjs
