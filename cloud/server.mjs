@@ -111,37 +111,64 @@ async function fetchMediaMtxStatus() {
   }
 }
 
-async function checkHlsReady() {
+let cachedHlsReady = { ts: 0, res: { ready: false, status: 0, master: '', media: '' } };
+const recentHlsReqs = [];
+function logHlsReq(entry) {
+  recentHlsReqs.push({ ts: new Date().toISOString().slice(11, 19), ...entry });
+  if (recentHlsReqs.length > 15) recentHlsReqs.shift();
+}
+
+async function checkHlsReady(force = false) {
+  const now = Date.now();
+  if (!force && cachedHlsReady.res.ready && now - cachedHlsReady.ts < 8000) {
+    return cachedHlsReady.res;
+  }
   const base = `http://${MTX_HLS_HOST}:${MTX_HLS_PORT}/live/${encodeURIComponent(STREAM_KEY)}`;
   try {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 1200);
     const r = await fetch(`${base}/index.m3u8`, { signal: ac.signal });
     clearTimeout(timer);
-    if (!r.ok) return { ready: false, status: r.status, master: '', media: '' };
+    if (!r.ok) {
+      const res = { ready: false, status: r.status, master: '', media: '' };
+      cachedHlsReady = { ts: now, res };
+      return res;
+    }
     const master = await r.text();
     if (master.includes('#EXTINF:')) {
-      return { ready: true, status: 200, master: master.slice(0, 400), media: '' };
+      const res = { ready: true, status: 200, master: master.slice(0, 400), media: '' };
+      cachedHlsReady = { ts: now, res };
+      return res;
     }
     const lines = master.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const child = lines.find((l) => !l.startsWith('#') && l.includes('.m3u8'));
     if (!child) {
-      return { ready: false, status: 200, master: master.slice(0, 400), media: '' };
+      const res = { ready: false, status: 200, master: master.slice(0, 400), media: '' };
+      cachedHlsReady = { ts: now, res };
+      return res;
     }
     const ac2 = new AbortController();
     const timer2 = setTimeout(() => ac2.abort(), 1200);
     const r2 = await fetch(`${base}/${child.replace(/^\/+/, '')}`, { signal: ac2.signal });
     clearTimeout(timer2);
-    if (!r2.ok) return { ready: false, status: r2.status, master: master.slice(0, 400), media: '' };
+    if (!r2.ok) {
+      const res = { ready: false, status: r2.status, master: master.slice(0, 400), media: '' };
+      cachedHlsReady = { ts: now, res };
+      return res;
+    }
     const media = await r2.text();
-    return {
+    const res = {
       ready: media.includes('#EXTINF:'),
       status: 200,
       master: master.slice(0, 400),
       media: media.slice(0, 500),
     };
+    cachedHlsReady = { ts: now, res };
+    return res;
   } catch (err) {
-    return { ready: false, status: 0, master: '', media: String(err && err.message || err) };
+    const res = { ready: false, status: 0, master: '', media: String((err && err.message) || err) };
+    cachedHlsReady = { ts: now, res };
+    return res;
   }
 }
 
@@ -164,6 +191,31 @@ function proxyHls(req, res, subpath) {
       timeout: 15000,
     },
     (proxyRes) => {
+      const status = proxyRes.statusCode || 502;
+      if (isPlaylist && status === 200 && req.method !== 'HEAD') {
+        const chunks = [];
+        proxyRes.on('data', (c) => chunks.push(c));
+        proxyRes.on('end', () => {
+          let txt = Buffer.concat(chunks).toString('utf8');
+          // Keep #EXT-X-TARGETDURATION constant (>= max segment) so iOS AVPlayer never errors on duration jitter
+          txt = txt.replace(/^#EXT-X-TARGETDURATION:\d+/m, (m) => {
+            const cur = Number(m.split(':')[1] || 2);
+            return `#EXT-X-TARGETDURATION:${Math.max(4, cur)}`;
+          });
+          const body = Buffer.from(txt, 'utf8');
+          const headers = {
+            'content-type': 'application/vnd.apple.mpegurl',
+            'content-length': body.length,
+            'access-control-allow-origin': '*',
+            'cache-control': 'no-store, no-cache, must-revalidate, max-age=0',
+          };
+          logHlsReq({ file: cleanFile, status, bytes: body.length });
+          res.writeHead(200, headers);
+          res.end(body);
+        });
+        return;
+      }
+
       const headers = {
         ...proxyRes.headers,
         'access-control-allow-origin': '*',
@@ -171,18 +223,20 @@ function proxyHls(req, res, subpath) {
           ? 'no-store, no-cache, must-revalidate, max-age=0'
           : 'public, max-age=10',
       };
-      if (isPlaylist && !headers['content-type']) {
+      if (isPlaylist) {
         headers['content-type'] = 'application/vnd.apple.mpegurl';
-      } else if (cleanFile.endsWith('.ts') && !headers['content-type']) {
+      } else if (cleanFile.endsWith('.ts')) {
         headers['content-type'] = 'video/mp2t';
-      } else if ((cleanFile.endsWith('.mp4') || cleanFile.endsWith('.m4s')) && !headers['content-type']) {
+      } else if (cleanFile.endsWith('.mp4') || cleanFile.endsWith('.m4s')) {
         headers['content-type'] = 'video/mp4';
       }
-      res.writeHead(proxyRes.statusCode || 502, headers);
+      logHlsReq({ file: cleanFile, status, len: headers['content-length'] || 'chunked' });
+      res.writeHead(status, headers);
       proxyRes.pipe(res);
     },
   );
   proxyReq.on('error', () => {
+    logHlsReq({ file: cleanFile, status: 503 });
     if (!res.headersSent) {
       res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
     }
@@ -243,7 +297,7 @@ const requestHandler = async (req, res) => {
   }
 
   if (pathname === '/api/debug') {
-    const [st, hlsChk] = await Promise.all([fetchMediaMtxStatus(), checkHlsReady()]);
+    const [st, hlsChk] = await Promise.all([fetchMediaMtxStatus(), checkHlsReady(true)]);
     sendJson(res, 200, {
       ok: true,
       uptimeSec: Math.round(process.uptime()),
@@ -254,6 +308,7 @@ const requestHandler = async (req, res) => {
       hlsMedia: hlsChk.media,
       tracks: st.tracks,
       bytesReceived: st.bytesReceived,
+      recentHlsReqs,
       mtxLog: readMtxLogTail(),
     });
     return;

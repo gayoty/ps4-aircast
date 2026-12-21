@@ -23,8 +23,8 @@ hls: true
 hlsAddress: 127.0.0.1:8888
 hlsAlwaysRemux: true
 hlsVariant: mpegts
-hlsSegmentCount: 5
-hlsSegmentDuration: 1s
+hlsSegmentCount: 6
+hlsSegmentDuration: 2s
 
 paths:
   "live/${STREAM_KEY}":
