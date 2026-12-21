@@ -4,7 +4,7 @@
 #   1. ps4aircast-daemon.elf  (PS4 hardware VCE capture + MSE + MPEG-TS + Apple HLS + Audio + RTMP)
 #   2. ps4aircast_audio_tap.prx (GoldHEN game audio tap + L1+R1+Touchpad in-game overlay)
 #   3. eboot.bin              (PS4 1080p Arabic/English TV UI with live scannable QR code)
-#   4. PS4AirCast-v01.13.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
+#   4. PS4AirCast-v01.14.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
 set -euo pipefail
 
 ROOT="/home/antigravity/ps4-aircast"
@@ -17,7 +17,7 @@ export GOLDHEN_SDK="/home/antigravity/ps4-sdk/GoldHEN_Plugins_SDK"
 export VO_AACENC_DIR="/home/antigravity/ps4-sdk/vo-aacenc"
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
-VERSION="01.13"
+VERSION="01.14"
 APP_VER="$VERSION"
 TITLE_ID="ACST00001"
 CONTENT_ID="IV0000-${TITLE_ID}_00-PS4AIRCAST000000"
@@ -208,6 +208,80 @@ assert rb_sent_anchor in rb
 rb = rb.replace(
     rb_sent_anchor,
     "      if (is_audio) {\n        bridge.audio_sent++;\n      } else {\n        bridge.frames_sent++;\n        if (attempts > 0 && bridge.frames_sent > 30) attempts = 0;\n      }",
+    1,
+)
+# Send AVC Sequence Header immediately right after connect (alongside AAC Sequence Header),
+# flush any pre-connect stale frames, reset base PTS to 0, and gate AAC data until first IDR keyframe!
+rb_conn_ok = """    pthread_mutex_lock(&bridge.lock);
+    if (bridge.sps_len >= 4 && bridge.pps_len > 0) {
+      memcpy(client.h264.sps, bridge.sps, bridge.sps_len);
+      client.h264.sps_len = bridge.sps_len;
+      memcpy(client.h264.pps, bridge.pps, bridge.pps_len);
+      client.h264.pps_len = bridge.pps_len;
+      client.h264.config_dirty = 1;
+    }
+    bridge.connected = 1;
+    bridge.last_error = 0;
+    bridge.wait_keyframe = 1;
+    if (bridge.started_ms == 0) {
+      bridge.started_ms = mono_ms();
+    }
+    pthread_mutex_unlock(&bridge.lock);"""
+assert rb_conn_ok in rb
+rb = rb.replace(
+    rb_conn_ok,
+    """    extern int ps4_rtmp_send_avc_seq_header(ps4_rtmp_t *ctx);
+    extern void ps4_rtmp_set_diag_note(const char *msg);
+    pthread_mutex_lock(&bridge.lock);
+    if (bridge.sps_len >= 4 && bridge.pps_len > 0) {
+      memcpy(client.h264.sps, bridge.sps, bridge.sps_len);
+      client.h264.sps_len = bridge.sps_len;
+      memcpy(client.h264.pps, bridge.pps, bridge.pps_len);
+      client.h264.pps_len = bridge.pps_len;
+      client.h264.config_dirty = 1;
+    }
+    pthread_mutex_unlock(&bridge.lock);
+    if (ps4_rtmp_send_avc_seq_header(&client) != 0) {
+      ps4_rtmp_set_diag_note("avc_hdr_err");
+      ps4_rtmp_close(&client);
+      attempts++;
+      if (sleep_interruptible_ms(attempts < 5 ? 2000 * attempts : 10000)) break;
+      continue;
+    }
+    pthread_mutex_lock(&bridge.lock);
+    bridge.head = 0;
+    bridge.tail = 0;
+    bridge.count = 0;
+    bridge.has_base_pts = 0;
+    bridge.video_origin_ms = 0;
+    bridge.connected = 1;
+    bridge.last_error = 0;
+    bridge.wait_keyframe = 1;
+    if (bridge.started_ms == 0) {
+      bridge.started_ms = mono_ms();
+    }
+    pthread_mutex_unlock(&bridge.lock);""",
+    1,
+)
+rb_send_err = """        pthread_mutex_lock(&bridge.lock);
+        bridge.last_error = -2;
+        bridge.connected = 0;
+        pthread_mutex_unlock(&bridge.lock);"""
+assert rb_send_err in rb
+rb = rb.replace(
+    rb_send_err,
+    """        ps4_rtmp_set_diag_note(is_audio ? "tx_aud_drop" : "tx_vid_drop");
+        pthread_mutex_lock(&bridge.lock);
+        bridge.last_error = -2;
+        bridge.connected = 0;
+        pthread_mutex_unlock(&bridge.lock);""",
+    1,
+)
+rb_aac_gate = "  if (!bridge.active || bridge.stopping || !bridge.connected || bridge.audio_rate <= 0) {"
+assert rb_aac_gate in rb
+rb = rb.replace(
+    rb_aac_gate,
+    "  if (!bridge.active || bridge.stopping || !bridge.connected || bridge.wait_keyframe || bridge.audio_rate <= 0) {",
     1,
 )
 open(rtmp_p, "w", encoding="utf-8").write(rb)
@@ -499,6 +573,22 @@ rc_src = rc_src.replace(
     '  if (rtmp_handshake(ctx->fd) != 0) {\n    ps4_rtmp_close(ctx);\n    return -1;\n  }\n  ac_rtmp_set_diag("pub...");',
     1,
 )
+rc_src = rc_src + """
+void ps4_rtmp_set_diag_note(const char *msg) {
+  ac_rtmp_set_diag(msg);
+}
+
+int ps4_rtmp_send_avc_seq_header(ps4_rtmp_t *ctx) {
+  if (!ctx || !ctx->connected) return -1;
+  if (ctx->h264.sps_len < 4 || ctx->h264.pps_len == 0) return 0;
+  uint8_t seq[600];
+  size_t seq_len = ps4_flv_build_avc_seq_header(&ctx->h264, seq, sizeof(seq));
+  if (seq_len == 0) return 0;
+  if (rtmp_send_chunked(ctx->fd, 6, 9, 1, 0, seq, seq_len) != 0) return -1;
+  ctx->h264.config_dirty = 0;
+  return 0;
+}
+"""
 open(rtmp_cli_p, "w", encoding="utf-8").write(rc_src)
 
 # 3. FW 9.00 verified SDK copyin fallback in kernel_write.c

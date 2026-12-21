@@ -199,10 +199,19 @@ function readMtxLogTail() {
   try {
     const raw = fs.readFileSync('/tmp/mtx.log', 'utf8');
     const lines = raw.trim().split(/\r?\n/);
-    if (lines.length > 500) {
-      fs.writeFileSync('/tmp/mtx.log', lines.slice(-100).join('\n') + '\n');
+    const probeConns = new Set();
+    for (const l of lines) {
+      const m = l.match(/\[RTMP\] \[conn ([^\]]+)\] closed: invalid rtmp version \(0\)/);
+      if (m) probeConns.add(m[1]);
     }
-    return lines.slice(-15);
+    const real = lines.filter((l) => {
+      const m = l.match(/\[RTMP\] \[conn ([^\]]+)\]/);
+      return !(m && probeConns.has(m[1]));
+    });
+    if (lines.length > 600) {
+      fs.writeFileSync('/tmp/mtx.log', real.slice(-150).join('\n') + '\n');
+    }
+    return real.slice(-25);
   } catch {
     return [];
   }
