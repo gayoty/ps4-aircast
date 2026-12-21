@@ -427,7 +427,9 @@ async function pollStatus(){
     document.getElementById('st-viewers').textContent = String(s.viewers || 1);
     document.getElementById('st-rate').textContent = ((s.liveKbps || 0) / 1000).toFixed(1) + ' Mbps';
     document.getElementById('audio-pill').textContent = s.hasAudio ? T('audioYes') : T('audioNo');
-    document.getElementById('tracks-note').textContent = s.tracks && s.tracks.length ? ('Tracks: ' + s.tracks.join(' + ')) : '';
+    const vErr = video.error ? (' · err:' + video.error.code) : '';
+    const vDim = video.videoWidth ? (' · ' + video.videoWidth + '×' + video.videoHeight) : (' · buf:' + video.readyState);
+    document.getElementById('tracks-note').textContent = (s.tracks && s.tracks.length ? ('Tracks: ' + s.tracks.join(' + ')) : '') + (isLive ? (vDim + vErr) : '');
 
     if (isLive && !hlsReady) {
       offOverlay.hidden = false;
@@ -437,13 +439,13 @@ async function pollStatus(){
     } else if (!isLive) {
       offOverlay.hidden = false;
       document.getElementById('off-title').textContent = T('offTitle');
-    } else if (video.videoWidth > 0) {
+    } else {
       offOverlay.hidden = true;
     }
 
     if (isLive && hlsReady && !playerRunning) {
       startPlayer();
-    } else if (isLive && hlsReady && playerRunning && video.videoWidth === 0 && (Date.now() - playerStartedAt > 7000)) {
+    } else if (isLive && hlsReady && playerRunning && video.videoWidth === 0 && video.readyState === 0 && (Date.now() - playerStartedAt > 25000)) {
       stopPlayer();
       startPlayer();
     } else if (!isLive && wasLive) {
