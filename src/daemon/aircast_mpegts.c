@@ -692,7 +692,8 @@ void aircast_hls_serve_playlist(int fd) {
     return;
   }
 
-  int target_dur = 2;
+  /* RFC 8216: EXT-X-TARGETDURATION must stay constant across playlist reloads for iOS AVPlayer */
+  int target_dur = 4;
   for (int i = 0; i < count; i++) {
     int d = (int)(snap[i].duration + 0.999);
     if (d > target_dur) target_dur = d;

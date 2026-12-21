@@ -37,7 +37,7 @@ extern int sysctl(const int *, unsigned int, void *, size_t *, const void *, siz
 #include "aircast_plugins_ini.h"
 
 #ifndef AIRCAST_VERSION
-#define AIRCAST_VERSION "01.14"
+#define AIRCAST_VERSION "01.15"
 #endif
 
 #define AC_CLOUD_WEB_URL "https://ps4-aircast-production.up.railway.app"

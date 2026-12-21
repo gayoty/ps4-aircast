@@ -4,7 +4,7 @@
 #   1. ps4aircast-daemon.elf  (PS4 hardware VCE capture + MSE + MPEG-TS + Apple HLS + Audio + RTMP)
 #   2. ps4aircast_audio_tap.prx (GoldHEN game audio tap + L1+R1+Touchpad in-game overlay)
 #   3. eboot.bin              (PS4 1080p Arabic/English TV UI with live scannable QR code)
-#   4. PS4AirCast-v01.14.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
+#   4. PS4AirCast-v01.15.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
 set -euo pipefail
 
 ROOT="/home/antigravity/ps4-aircast"
@@ -17,7 +17,7 @@ export GOLDHEN_SDK="/home/antigravity/ps4-sdk/GoldHEN_Plugins_SDK"
 export VO_AACENC_DIR="/home/antigravity/ps4-sdk/vo-aacenc"
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
-VERSION="01.14"
+VERSION="01.15"
 APP_VER="$VERSION"
 TITLE_ID="ACST00001"
 CONTENT_ID="IV0000-${TITLE_ID}_00-PS4AIRCAST000000"
@@ -939,6 +939,11 @@ srv = srv.replace(
     '    media = live.media_clients < 12;',
     1,
 )
+
+# Relax /audio drop threshold from 4 packets (~21ms) to 32 packets (~170ms) for smooth Wi-Fi streaming
+aud_drop_anchor = 'if (live.audio_seq - next >= 4) { next = live.audio_seq; continue; }'
+assert aud_drop_anchor in srv
+srv = srv.replace(aud_drop_anchor, 'if (live.audio_seq - next >= 32) { next = live.audio_seq; continue; }', 1)
 
 # Root route -> serve updated disk HTML or embedded HTML
 root_anchor = '  if (!strcmp(method, "GET") && !strcmp(path, "/")) reply(fd, "text/html; charset=utf-8", PBS_H264_HTML, sizeof PBS_H264_HTML - 1);'

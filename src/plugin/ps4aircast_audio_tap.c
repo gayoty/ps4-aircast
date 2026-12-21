@@ -46,9 +46,9 @@
 #define ATTR_HIDDEN __attribute__((weak)) __attribute__((visibility("hidden")))
 
 ATTR_PUBLIC const char *g_pluginName = "ps4aircast_audio_tap";
-ATTR_PUBLIC const char *g_pluginDesc = "PS4 AirCast universal system & app audio tap (v01.10)";
+ATTR_PUBLIC const char *g_pluginDesc = "PS4 AirCast universal system & app audio tap (v01.15)";
 ATTR_PUBLIC const char *g_pluginAuth = "PS4 AirCast";
-ATTR_PUBLIC uint32_t g_pluginVersion = 0x00010a00;
+ATTR_PUBLIC uint32_t g_pluginVersion = 0x00010f00;
 
 typedef int32_t (*audio_open_fn)(int32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t);
 typedef int32_t (*audio_close_fn)(int32_t);
@@ -56,6 +56,7 @@ typedef int32_t (*audio_out_fn)(int32_t, const void *);
 typedef int32_t (*audio_outs_fn)(OrbisAudioOutOutputParam *, uint32_t);
 typedef int32_t (*audio_port_state_fn)(int32_t, OrbisAudioOutPostState *);
 
+typedef int (*net_init_fn)(void);
 typedef int (*net_socket_fn)(const char *, int, int, int);
 typedef int (*net_setsockopt_fn)(int, int, int, const void *, uint32_t);
 typedef int (*net_sendto_fn)(int, const void *, size_t, int, const void *, uint32_t);
@@ -102,10 +103,12 @@ static int g_logged_audio_open = 0;
 static char g_title_id[32] = "";
 
 static audio_port_state_fn p_get_port_state = NULL;
+static net_init_fn p_net_init = NULL;
 static net_socket_fn p_net_socket = NULL;
 static net_setsockopt_fn p_net_setsockopt = NULL;
 static net_sendto_fn p_net_sendto = NULL;
 static net_close_fn p_net_close = NULL;
+static int g_logged_sock_err = 0;
 
 typedef struct {
   uint8_t buf[MAX_PCM_BYTES];
@@ -177,6 +180,7 @@ static int resolve_net_api(void) {
     mod = sceKernelLoadStartModule("/system/common/lib/libSceNet.sprx", 0, NULL, 0, NULL, NULL);
   }
   if (mod < 0) return 0;
+  (void)sceKernelDlsym(mod, "sceNetInit", (void **)&p_net_init);
   if (sceKernelDlsym(mod, "sceNetSocket", (void **)&p_net_socket) != 0 ||
       sceKernelDlsym(mod, "sceNetSetsockopt", (void **)&p_net_setsockopt) != 0 ||
       sceKernelDlsym(mod, "sceNetSendto", (void **)&p_net_sendto) != 0 ||
@@ -185,6 +189,7 @@ static int resolve_net_api(void) {
     p_net_sendto = NULL;
     return 0;
   }
+  if (p_net_init) (void)p_net_init();
   return 1;
 }
 
@@ -199,21 +204,26 @@ static void *udp_worker(void *arg) {
   dst.sin_addr.s_addr = __builtin_bswap32(0x7f000001u);
 
   uint32_t tick = 0;
-  int lazy_tries = 0;
+  uint32_t lazy_tick = 0;
   while (g_running) {
     if ((tick++ & 63u) == 0) {
       g_streaming = check_daemon_streaming();
-      /* Lazy hook retry for YouTube / WebKit / media players that load libSceAudioOut after startup */
-      if (!d_output.active && !d_outputs.active && lazy_tries < 40) {
-        lazy_tries++;
+      /* Keep retrying lazily (~every 2s) if any core audio hook isn't active yet so
+       * media/watching apps that load libSceAudioOut when pressing Play are always caught. */
+      if ((!d_open.active || !d_output.active || !d_outputs.active) &&
+          (lazy_tick < 20u || (lazy_tick % 6u) == 0u)) {
         try_install_audio_hooks("lazy");
       }
+      lazy_tick++;
       if (g_streaming && sock < 0 && resolve_net_api()) {
         int s = p_net_socket("ac_audio_tap", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_DGRAM, 0);
         if (s >= 0) {
           int nbio = 1;
           (void)p_net_setsockopt(s, SCE_NET_SOL_SOCKET_ORBIS, SCE_NET_SO_NBIO_ORBIS, &nbio, sizeof(nbio));
           sock = s;
+        } else if (!g_logged_sock_err) {
+          g_logged_sock_err = 1;
+          ac_plugin_log("audio(%s): net socket failed rc=0x%08x\n", g_title_id, (unsigned)s);
         }
       }
     }
@@ -284,13 +294,15 @@ static void register_audio_port(int32_t h, int32_t type, uint32_t len, uint32_t 
 static int auto_discover_port(int32_t handle, uint32_t *out_grain, uint32_t *out_fmt) {
   if (handle <= 0) return 0;
   uint32_t fmt = 1u;
-  int ok = 0;
+  uint32_t ch = 2u;
   if (p_get_port_state) {
     OrbisAudioOutPostState ps;
     memset(&ps, 0, sizeof(ps));
     if (p_get_port_state(handle, &ps) == 0) {
-      if (ps.channel == 1u) { fmt = 0u; ok = 1; }
-      else if (ps.channel == 2u) { fmt = 1u; ok = 1; }
+      ch = ps.channel;
+      if (ps.channel == 1u) fmt = 0u;
+      else if (ps.channel == 2u) fmt = 1u;
+      else if (ps.channel == 8u) fmt = 2u; /* 7.1 surround downmixed cleanly to stereo */
     }
   }
   for (int i = 0; i < 32; i++) {
@@ -298,18 +310,15 @@ static int auto_discover_port(int32_t handle, uint32_t *out_grain, uint32_t *out
       g_ports[i].handle = handle;
       g_ports[i].grain = 256u;
       g_ports[i].fmt = fmt;
-      g_ports[i].active = ok ? 1 : -1;
+      g_ports[i].active = 1;
       break;
     }
   }
-  if (ok) {
-    ac_plugin_log("audio(%s): auto-port h=%d fmt=%u\n", g_title_id, handle, fmt);
-    *out_grain = 256u;
-    *out_fmt = fmt;
-    ensure_worker_started();
-    return 1;
-  }
-  return 0;
+  ac_plugin_log("audio(%s): auto-port h=%d ch=%u fmt=%u\n", g_title_id, handle, ch, fmt);
+  *out_grain = 256u;
+  *out_fmt = fmt;
+  ensure_worker_started();
+  return 1;
 }
 
 static void tap_buffer(int32_t handle, const void *ptr) {
@@ -665,7 +674,7 @@ static void try_install_audio_hooks(const char *tag) {
     installed += install_safe_detour(&d_outputs, "sceAudioOutOutputs", fn_outs, (void *)hook_audio_outputs);
 
   if (installed > 0 || strcmp(tag, "init") == 0) {
-    ac_plugin_log("v01.09 %s: title=%s mode=%d/%d/%d/%d/%d stream=%d\n",
+    ac_plugin_log("v01.15 %s: title=%s mode=%d/%d/%d/%d/%d stream=%d\n",
                   tag, g_title_id,
                   d_open.active, d_open_ex.active, d_close.active, d_output.active, d_outputs.active,
                   g_streaming);

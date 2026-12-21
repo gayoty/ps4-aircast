@@ -623,8 +623,41 @@ async function runMseLoop(){
 /* === LIVE 48kHz STEREO GAME AUDIO ENGINE (Universal AudioBufferSourceNode for iOS Safari & All Browsers) === */
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
 let audioCtx = null, audioGain = null, audioCtrl = null, audioOn = false;
-let audioStarting = false, audioDelayMs = 100, nextAudioTime = 0, audioRxPkts = 0;
+let audioDelayMs = 100, nextAudioTime = 0, audioRxPkts = 0, audioUnlocked = false;
 let audioBatchL = [], audioBatchR = [], audioBatchFrames = 0;
+
+/* 1-sample silent WAV played via <audio playsinline> on user gesture: forces iOS hardware
+ * audio session into Media Playback mode even when the iPhone physical Silent Switch is ON. */
+const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+let unlockAudioEl = null;
+function unlockIosAudioSession(){
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  try {
+    if (!unlockAudioEl) {
+      unlockAudioEl = document.createElement('audio');
+      unlockAudioEl.setAttribute('playsinline', '');
+      unlockAudioEl.setAttribute('webkit-playsinline', '');
+      unlockAudioEl.src = SILENT_WAV_URI;
+      unlockAudioEl.volume = 0.01;
+    }
+    const p = unlockAudioEl.play();
+    if (p && p.catch) p.catch(() => {});
+  } catch {}
+}
+
+function resumeAudioCtxSync(){
+  if (!audioCtx) return;
+  try {
+    const sb = audioCtx.createBuffer(1, 1, audioCtx.sampleRate || 48000);
+    const ss = audioCtx.createBufferSource();
+    ss.buffer = sb;
+    ss.connect(audioGain || audioCtx.destination);
+    ss.start(0);
+  } catch {}
+  if (audioCtx.state !== 'running') {
+    try { audioCtx.resume().catch(() => {}); } catch {}
+  }
+}
 
 function flushAudioBatch(){
   if (!audioOn || !audioCtx || !audioGain || audioBatchFrames <= 0) {
@@ -686,36 +719,36 @@ function refreshAudioBtn(){
   }
 }
 
-async function startWebAudio(){
-  if (audioOn || audioStarting) return;
-  audioStarting = true;
+function startWebAudio(){
+  /* Must run synchronously inside click/touchend so iOS Safari unlocks AudioContext without deadlocking! */
+  unlockIosAudioSession();
+  if (audioOn) {
+    resumeAudioCtxSync();
+    refreshAudioBtn();
+    return;
+  }
+
   audioBatchL = []; audioBatchR = []; audioBatchFrames = 0;
   nextAudioTime = 0; audioRxPkts = 0;
 
-  /* Bypass iPhone physical Silent Switch for Web Audio playback (iOS 16.4+ Safari) */
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
-
   const AC = window.AudioContext || window.webkitAudioContext;
-  try { audioCtx = new AC({sampleRate: 48000}); }
-  catch { audioCtx = new AC(); }
+  if (!audioCtx) {
+    try { audioCtx = new AC({sampleRate: 48000}); }
+    catch { audioCtx = new AC(); }
+    audioCtx.onstatechange = () => {
+      audioUnlocked = (audioCtx && audioCtx.state === 'running');
+      refreshAudioBtn();
+    };
+  }
+  if (!audioGain) {
+    audioGain = audioCtx.createGain();
+    audioGain.gain.value = Number(document.getElementById('vol-slider').value) / 100;
+    audioGain.connect(audioCtx.destination);
+  }
 
-  audioGain = audioCtx.createGain();
-  audioGain.gain.value = Number(document.getElementById('vol-slider').value) / 100;
-  audioGain.connect(audioCtx.destination);
-
-  /* Synchronous 1-sample silent buffer unlock inside user gesture (critical for iOS Safari) */
-  try {
-    const sb = audioCtx.createBuffer(1, 1, audioCtx.sampleRate || 48000);
-    const ss = audioCtx.createBufferSource();
-    ss.buffer = sb;
-    ss.connect(audioGain);
-    ss.start(0);
-  } catch {}
-  const resumePromise = audioCtx.resume();
-  try { await resumePromise; } catch {}
-
+  resumeAudioCtxSync();
   audioOn = true;
-  audioStarting = false;
+  audioUnlocked = (audioCtx.state === 'running');
   refreshAudioBtn();
 
   (async () => {
@@ -752,7 +785,7 @@ async function startWebAudio(){
 
 function stopWebAudio(){
   audioOn = false;
-  audioStarting = false;
+  audioUnlocked = false;
   if (audioCtrl) { audioCtrl.abort(); audioCtrl = null; }
   if (audioGain) { try { audioGain.disconnect(); } catch {} audioGain = null; }
   if (audioCtx) { audioCtx.close().catch(()=>{}); audioCtx = null; }
@@ -764,7 +797,7 @@ function stopWebAudio(){
 function toggleAudio(){
   reqWakeLock();
   audioAutoDone = true;
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  unlockIosAudioSession();
   if (currentMode === 'hls') {
     video.muted = !video.muted;
     try { localStorage.setItem('ac_audio_muted', video.muted ? '1' : '0'); } catch {}
@@ -772,29 +805,41 @@ function toggleAudio(){
     refreshAudioBtn();
     return;
   }
-  if (audioOn) { try { localStorage.setItem('ac_audio_muted', '1'); } catch {} stopWebAudio(); }
-  else { try { localStorage.setItem('ac_audio_muted', '0'); } catch {} startWebAudio().catch(()=>{}); }
+  if (audioOn) {
+    /* If user tapped while AudioContext was still suspended, resume it instead of muting! */
+    if (audioCtx && audioCtx.state !== 'running') {
+      resumeAudioCtxSync();
+      refreshAudioBtn();
+      return;
+    }
+    try { localStorage.setItem('ac_audio_muted', '1'); } catch {}
+    stopWebAudio();
+  } else {
+    try { localStorage.setItem('ac_audio_muted', '0'); } catch {}
+    startWebAudio();
+  }
 }
 document.getElementById('btn-audio').onclick = toggleAudio;
 
-/* Audio is the automatic default: the first touch anywhere switches it on (iOS needs a gesture)
- * unless the viewer explicitly muted it before. Never hijack clicks on #btn-audio / #tap-overlay! */
+/* Audio is the automatic default: first REAL iOS activation gesture (click/touchend — NEVER pointerdown!)
+ * unlocks Web Audio cleanly unless the viewer explicitly muted it. Keep resuming on subsequent taps if suspended. */
 let audioAutoDone = false;
 function autoAudioOnce(ev){
-  if (audioOn && audioCtx && audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(()=>{});
+  if (audioOn && audioCtx && audioCtx.state !== 'running') {
+    unlockIosAudioSession();
+    resumeAudioCtxSync();
   }
   if (audioAutoDone) return;
   if (ev && ev.target && ev.target.closest && ev.target.closest('#btn-audio, #tap-overlay')) return;
-  audioAutoDone = true;
   let muted = false;
   try { muted = localStorage.getItem('ac_audio_muted') === '1'; } catch {}
-  if (muted) return;
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (muted) { audioAutoDone = true; return; }
+  audioAutoDone = true;
+  unlockIosAudioSession();
   if (currentMode === 'hls') { video.muted = false; video.play().catch(()=>{}); refreshAudioBtn(); }
-  else if (!audioOn) startWebAudio().catch(()=>{ audioAutoDone = false; });
+  else if (!audioOn) startWebAudio();
 }
-['pointerdown','touchend','click'].forEach(ev => document.addEventListener(ev, autoAudioOnce, {passive:true}));
+['touchend','click'].forEach(ev => document.addEventListener(ev, autoAudioOnce, {passive:true}));
 
 document.getElementById('vol-slider').oninput = e => {
   const v = Number(e.target.value);
@@ -904,7 +949,10 @@ async function pollStatus(){
     });
     const ab = document.getElementById('audio-badge');
     const pk = Number(s.audio_packets || 0);
-    ab.textContent = (s.audio_live ? T('audioLive') : T('audioWait')) + (pk > 0 ? ' (' + pk + ')' : ' (0)');
+    const brState = currentMode === 'hls'
+      ? (video.muted ? 'مكتوم' : 'HLS 🔊')
+      : (audioOn ? ((audioCtx && audioCtx.state === 'running') ? ('🔊 ' + audioRxPkts) : 'اضغط لتشغيل الصوت') : 'مكتوم');
+    ab.textContent = (s.audio_live ? T('audioLive') : T('audioWait')) + ' · PS4:' + pk + ' · ' + brState;
     if (s.plugin_log) ab.title = s.plugin_log;
     isRecording = !!s.recording;
     const rb = document.getElementById('btn-rec');
