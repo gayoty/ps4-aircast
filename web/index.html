@@ -141,6 +141,7 @@ input.text-in{width:100%;padding:9px 12px;border-radius:10px;border:1px solid va
 
     <div class="controls-bar">
       <button class="btn btn-primary" id="btn-audio">🔊 تشغيل الصوت</button>
+      <button class="btn" id="btn-gemini">🎙️ وضع Gemini</button>
       <button class="btn" id="btn-fs">⛶ ملء الشاشة</button>
       <button class="btn" id="btn-fit">↔ الملاءمة</button>
       <button class="btn" id="btn-snap">📸 لقطة</button>
@@ -457,12 +458,12 @@ tapOverlay.onclick = () => {
   reqWakeLock();
   tapOverlay.hidden = true;
   if (currentMode === 'hls') {
-    video.muted = false;
+    video.muted = true;
+    setAmbientAudioSession();
     refreshAudioBtn();
     video.play().catch(()=>{});
   } else {
     video.play().catch(()=>{});
-    if (!audioOn) toggleAudio();
   }
 };
 
@@ -621,16 +622,22 @@ async function runMseLoop(){
 }
 
 /* === LIVE 48kHz STEREO GAME AUDIO ENGINE (Universal AudioBufferSourceNode for iOS Safari & All Browsers) === */
-try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+/* Always default to 'ambient' on page load so opening the stream NEVER interrupts Gemini Live / FaceTime / calls! */
+try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
 let audioCtx = null, audioGain = null, audioCtrl = null, audioOn = false;
 let audioDelayMs = 100, nextAudioTime = 0, audioRxPkts = 0, audioUnlocked = false;
 let audioBatchL = [], audioBatchR = [], audioBatchFrames = 0;
+let geminiMode = (new URLSearchParams(location.search).get('gemini') === '1') || (localStorage.getItem('ac_gemini_mode') === '1');
 
-/* 1-sample silent WAV played via <audio playsinline> on user gesture: forces iOS hardware
- * audio session into Media Playback mode even when the iPhone physical Silent Switch is ON. */
+/* 1-sample silent WAV played via <audio playsinline> ONLY when user explicitly turns sound ON:
+ * forces iOS hardware audio session into Media Playback mode even when Silent Switch is ON. */
 const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 let unlockAudioEl = null;
+function setAmbientAudioSession(){
+  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
+}
 function unlockIosAudioSession(){
+  if (geminiMode) { setAmbientAudioSession(); return; }
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   try {
     if (!unlockAudioEl) {
@@ -646,7 +653,7 @@ function unlockIosAudioSession(){
 }
 
 function resumeAudioCtxSync(){
-  if (!audioCtx) return;
+  if (!audioCtx || geminiMode) return;
   try {
     const sb = audioCtx.createBuffer(1, 1, audioCtx.sampleRate || 48000);
     const ss = audioCtx.createBufferSource();
@@ -708,6 +715,13 @@ function enqueueAudioInterleaved(f32){
   if (audioBatchFrames >= 1024) flushAudioBatch();
 }
 
+function refreshGeminiBtn(){
+  const gb = document.getElementById('btn-gemini');
+  if (!gb) return;
+  gb.className = geminiMode ? 'btn btn-audio-on' : 'btn';
+  gb.textContent = geminiMode ? (lang === 'ar' ? '🎙️ وضع Gemini (مفعّل)' : '🎙️ Gemini Safe (ON)') : (lang === 'ar' ? '🎙️ وضع Gemini' : '🎙️ Gemini Safe');
+}
+
 function refreshAudioBtn(){
   const b = document.getElementById('btn-audio');
   if (currentMode === 'hls') {
@@ -720,6 +734,7 @@ function refreshAudioBtn(){
 }
 
 function startWebAudio(){
+  if (geminiMode) return;
   /* Must run synchronously inside click/touchend so iOS Safari unlocks AudioContext without deadlocking! */
   unlockIosAudioSession();
   if (audioOn) {
@@ -791,15 +806,40 @@ function stopWebAudio(){
   if (audioCtx) { audioCtx.close().catch(()=>{}); audioCtx = null; }
   audioBatchL = []; audioBatchR = []; audioBatchFrames = 0;
   nextAudioTime = 0;
+  setAmbientAudioSession();
   refreshAudioBtn();
 }
 
+function setGeminiMode(on){
+  geminiMode = !!on;
+  try { localStorage.setItem('ac_gemini_mode', geminiMode ? '1' : '0'); } catch {}
+  if (geminiMode) {
+    stopWebAudio();
+    video.muted = true;
+    setAmbientAudioSession();
+    /* Video-only MSE (/frames) has ZERO audio track, so iPadOS/iOS never interrupts Gemini Live! */
+    if (currentMode !== 'mse' && hasMSE) startMode('mse');
+    showToast(lang === 'ar' ? 'وضع Gemini مفعّل: فيديو صامت بدون قطع جلسة Live ✓' : 'Gemini Safe ON: silent video-only ✓');
+  } else {
+    showToast(lang === 'ar' ? 'تم إيقاف وضع Gemini ✓' : 'Gemini Safe OFF ✓');
+  }
+  refreshGeminiBtn();
+  refreshAudioBtn();
+}
+document.getElementById('btn-gemini').onclick = () => setGeminiMode(!geminiMode);
+refreshGeminiBtn();
+
 function toggleAudio(){
   reqWakeLock();
-  audioAutoDone = true;
-  unlockIosAudioSession();
+  if (geminiMode) {
+    geminiMode = false;
+    try { localStorage.setItem('ac_gemini_mode', '0'); } catch {}
+    refreshGeminiBtn();
+  }
   if (currentMode === 'hls') {
     video.muted = !video.muted;
+    if (video.muted) setAmbientAudioSession();
+    else unlockIosAudioSession();
     try { localStorage.setItem('ac_audio_muted', video.muted ? '1' : '0'); } catch {}
     video.play().catch(()=>{});
     refreshAudioBtn();
@@ -808,6 +848,7 @@ function toggleAudio(){
   if (audioOn) {
     /* If user tapped while AudioContext was still suspended, resume it instead of muting! */
     if (audioCtx && audioCtx.state !== 'running') {
+      unlockIosAudioSession();
       resumeAudioCtxSync();
       refreshAudioBtn();
       return;
@@ -821,25 +862,14 @@ function toggleAudio(){
 }
 document.getElementById('btn-audio').onclick = toggleAudio;
 
-/* Audio is the automatic default: first REAL iOS activation gesture (click/touchend — NEVER pointerdown!)
- * unlocks Web Audio cleanly unless the viewer explicitly muted it. Keep resuming on subsequent taps if suspended. */
-let audioAutoDone = false;
-function autoAudioOnce(ev){
-  if (audioOn && audioCtx && audioCtx.state !== 'running') {
+/* Keep audio non-intrusive: NEVER auto-hijack iOS AVAudioSession on page load or random taps
+ * (so screen sharing with Gemini Live / FaceTime / Discord never drops). Only resume if already ON. */
+['touchend','click'].forEach(ev => document.addEventListener(ev, () => {
+  if (!geminiMode && audioOn && audioCtx && audioCtx.state !== 'running') {
     unlockIosAudioSession();
     resumeAudioCtxSync();
   }
-  if (audioAutoDone) return;
-  if (ev && ev.target && ev.target.closest && ev.target.closest('#btn-audio, #tap-overlay')) return;
-  let muted = false;
-  try { muted = localStorage.getItem('ac_audio_muted') === '1'; } catch {}
-  if (muted) { audioAutoDone = true; return; }
-  audioAutoDone = true;
-  unlockIosAudioSession();
-  if (currentMode === 'hls') { video.muted = false; video.play().catch(()=>{}); refreshAudioBtn(); }
-  else if (!audioOn) startWebAudio();
-}
-['touchend','click'].forEach(ev => document.addEventListener(ev, autoAudioOnce, {passive:true}));
+}, {passive:true}));
 
 document.getElementById('vol-slider').oninput = e => {
   const v = Number(e.target.value);

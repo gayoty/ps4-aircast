@@ -99,6 +99,7 @@ video.fit-stretch{object-fit:fill}
     <div class="controls-bar">
       <div class="ctrl-group">
         <button class="btn btn-primary" id="btn-mute">🔊 تشغيل الصوت</button>
+        <button class="btn" id="btn-gemini">🎙️ وضع Gemini</button>
         <button class="btn" id="btn-live">⚡ مباشر</button>
         <button class="btn" id="btn-engine">🔄 مشغّل بديل</button>
         <button class="btn" id="btn-fit">↔ الملاءمة</button>
@@ -164,7 +165,8 @@ video.fit-stretch{object-fit:fill}
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
 <script>
-try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+/* Use 'ambient' on page load so opening the stream NEVER interrupts Gemini Live / FaceTime / calls on iOS/iPadOS! */
+try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
 
 const I18N = {
   ar: {
@@ -289,23 +291,62 @@ document.getElementById('btn-snap').onclick = () => {
   }, 'image/png');
 };
 
+let geminiMode = (new URLSearchParams(location.search).get('gemini') === '1') || (localStorage.getItem('ac_cloud_gemini') === '1');
+function refreshGeminiBtn(){
+  const gb = document.getElementById('btn-gemini');
+  gb.className = geminiMode ? 'btn btn-green' : 'btn';
+  gb.textContent = geminiMode ? (lang === 'ar' ? '🎙️ وضع Gemini (مفعّل)' : '🎙️ Gemini Safe (ON)') : (lang === 'ar' ? '🎙️ وضع Gemini' : '🎙️ Gemini Safe');
+}
+function applyAudioSessionForState(){
+  try {
+    if (navigator.audioSession) {
+      navigator.audioSession.type = (!geminiMode && !video.muted) ? 'playback' : 'ambient';
+    }
+  } catch {}
+}
+
+document.getElementById('btn-gemini').onclick = () => {
+  geminiMode = !geminiMode;
+  try { localStorage.setItem('ac_cloud_gemini', geminiMode ? '1' : '0'); } catch {}
+  if (geminiMode) {
+    video.muted = true;
+    applyAudioSessionForState();
+    if (canHlsJs && activeEngine !== 'hlsjs') {
+      activeEngine = 'hlsjs';
+      stopPlayer();
+      if (wasLive && lastHlsReady) startPlayer();
+    }
+    showToast(lang === 'ar' ? 'وضع Gemini مفعّل: صامت بدون قطع جلسة Live ✓' : 'Gemini Safe ON: will not interrupt Live ✓');
+  } else {
+    showToast(lang === 'ar' ? 'تم إيقاف وضع Gemini ✓' : 'Gemini Safe OFF ✓');
+  }
+  refreshGeminiBtn();
+  refreshMuteBtn();
+};
+
 document.getElementById('btn-mute').onclick = () => {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (geminiMode && video.muted) {
+    geminiMode = false;
+    try { localStorage.setItem('ac_cloud_gemini', '0'); } catch {}
+    refreshGeminiBtn();
+  }
   video.muted = !video.muted;
+  applyAudioSessionForState();
   video.play().catch(()=>{});
   refreshMuteBtn();
 };
 tapPlay.onclick = () => {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   tapPlay.hidden = true;
-  video.muted = false;
-  video.play().catch(()=>{ video.muted = true; video.play().catch(()=>{}); });
+  video.muted = true;
+  applyAudioSessionForState();
+  video.play().catch(()=>{});
   refreshMuteBtn();
 };
 
 const canNativeHLS = Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
 const canHlsJs = Boolean(window.Hls && window.Hls.isSupported());
-let activeEngine = canNativeHLS ? 'native' : (canHlsJs ? 'hlsjs' : 'native');
+let activeEngine = (geminiMode && canHlsJs) ? 'hlsjs' : (canNativeHLS ? 'native' : (canHlsJs ? 'hlsjs' : 'native'));
+refreshGeminiBtn();
 
 function updateEngineBadge(){
   const lbl = activeEngine === 'native' ? 'Apple HLS · AirPlay' : 'hls.js (MSE/MMS)';

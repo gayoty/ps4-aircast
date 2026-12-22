@@ -4,7 +4,7 @@
 #   1. ps4aircast-daemon.elf  (PS4 hardware VCE capture + MSE + MPEG-TS + Apple HLS + Audio + RTMP)
 #   2. ps4aircast_audio_tap.prx (GoldHEN game audio tap + L1+R1+Touchpad in-game overlay)
 #   3. eboot.bin              (PS4 1080p Arabic/English TV UI with live scannable QR code)
-#   4. PS4AirCast-v01.15.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
+#   4. PS4AirCast-v01.16.pkg  (Single self-contained installable PS4 PKG validated via PkgTool.Core)
 set -euo pipefail
 
 ROOT="/home/antigravity/ps4-aircast"
@@ -17,7 +17,7 @@ export GOLDHEN_SDK="/home/antigravity/ps4-sdk/GoldHEN_Plugins_SDK"
 export VO_AACENC_DIR="/home/antigravity/ps4-sdk/vo-aacenc"
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
-VERSION="01.15"
+VERSION="01.16"
 APP_VER="$VERSION"
 TITLE_ID="ACST00001"
 CONTENT_ID="IV0000-${TITLE_ID}_00-PS4AIRCAST000000"
